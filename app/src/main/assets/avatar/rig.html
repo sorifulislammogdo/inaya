@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Inaya Avatar Rig</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: transparent;
+    -webkit-user-select: none; user-select: none;
+    touch-action: none;
+  }
+  #stage {
+    position: fixed; inset: 0;
+    background:
+      radial-gradient(120% 85% at 50% 18%, #ffd9b0 0%, #f0a774 26%, #b9694a 52%, #5a3330 78%, #24161a 100%);
+    overflow: hidden;
+  }
+  /* soft glass bokeh, painted by CSS only (no extra DOM cost) */
+  #stage::before {
+    content: ""; position: absolute; inset: -10%;
+    background:
+      radial-gradient(circle at 16% 22%, rgba(255,236,205,.42) 0, rgba(255,236,205,0) 9%),
+      radial-gradient(circle at 84% 14%, rgba(255,214,170,.38) 0, rgba(255,214,170,0) 12%),
+      radial-gradient(circle at 78% 48%, rgba(255,196,150,.22) 0, rgba(255,196,150,0) 16%),
+      radial-gradient(circle at 22% 56%, rgba(255,226,190,.18) 0, rgba(255,226,190,0) 14%),
+      radial-gradient(ellipse 90% 55% at 50% 100%, rgba(20,10,12,.72) 0%, rgba(20,10,12,0) 70%);
+    pointer-events: none;
+  }
+  #stage svg {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    display: block; overflow: hidden;
+  }
+  #vignette {
+    position: absolute; inset: 0; pointer-events: none;
+    background:
+      linear-gradient(to bottom, rgba(16,9,10,.34) 0%, rgba(16,9,10,0) 16%, rgba(16,9,10,0) 74%, rgba(16,9,10,.5) 100%);
+  }
+</style>
+</head>
+<body>
+<div id="stage">__SVG__<div id="vignette"></div></div>
+<script>
+(function () {
+  "use strict";
+
+  var stage = document.getElementById("stage");
+  var svg = stage.querySelector("svg");
+
+  var REQUIRED = [
+    "layer-hair-back", "layer-arm-left", "layer-hand-left",
+    "layer-arm-right", "layer-hand-right", "layer-torso", "layer-neck",
+    "layer-head-group", "layer-brows", "eye-left", "eye-right",
+    "layer-mouth", "layer-blush", "layer-hair-front-left",
+    "layer-hair-front-right", "layer-bangs"
+  ];
+
+  var EMOTIONS = ["neutral", "happy", "shy", "thinking", "surprised"];
+
+  // ---------------------------------------------------------------------
+  // Safe defaults. The document may be a rigged SVG (all layer ids present)
+  // or a plain raster wrapper produced by an image export. Both work.
+  // ---------------------------------------------------------------------
+  var config = {
+    intensity: 0.85,
+    lipSensitivity: 1.0,
+    idleSway: true,
+    targetFps: 34
+  };
+
+  var state = {
+    speaking: false,
+    listening: false,
+    amplitude: 0,
+    ampSmooth: 0,
+    emotion: "neutral",
+    weights: { neutral: 1, happy: 0, shy: 0, thinking: 0, surprised: 0 },
+    waveStart: -1000,
+    blinkStart: -1000,
+    nextBlink: 1.6,
+    lastFrame: 0,
+    ready: false,
+    mode: "rigged"
+  };
+
+  function el(id) { return document.getElementById(id) || null; }
+
+  var R = {};
+  REQUIRED.forEach(function (id) { R[id] = el(id); });
+  var hasAllLayers = REQUIRED.every(function (id) { return !!R[id]; });
+
+  // Extra (optional) parts of the rig. Missing pieces are simply skipped.
+  var X = {
+    root: el("avatar-root"),
+    browL: el("brow-left"),
+    browR: el("brow-right"),
+    lidL: el("lid-left"),
+    lidR: el("lid-right"),
+    mouthOpen: el("mouth-open"),
+    mouthUpper: el("mouth-upper"),
+    mouthLower: el("mouth-lower")
+  };
+
+  // ---------------------------------------------------------------------
+  // Dynamic framing: crop the outer white frame/margins and zoom cleanly
+  // onto the subject for any stage aspect ratio. Recomputed on resize.
+  // ---------------------------------------------------------------------
+  var bbox = null;
+  var focus = null;
+
+  function measure() {
+    try {
+      if (svg.getAttribute("viewBox") === null) {
+        svg.setAttribute("viewBox", "0 0 " + (svg.width.baseVal.value || 600) + " " + (svg.height.baseVal.value || 800));
+      }
+      var b = hasAllLayers && X.root ? X.root.getBBox() : svg.getBBox();
+      if (!b || !isFinite(b.width) || b.width <= 0 || b.height <= 0) return;
+      bbox = b;
+      if (hasAllLayers) {
+        // Face focus for the rigged character.
+        focus = { x: b.x + b.width * 0.5, y: b.y + b.height * 0.245 };
+      } else {
+        // Raster or unknown SVG: assume a portrait with the head in the upper part.
+        focus = { x: b.x + b.width * 0.5, y: b.y + b.height * 0.40 };
+      }
+      fit();
+    } catch (e) { /* keep whatever viewBox the file ships with */ }
+  }
+
+  function fit() {
+    if (!bbox) return;
+    var rect = stage.getBoundingClientRect();
+    var aspect = (rect.width > 0 && rect.height > 0) ? rect.width / rect.height : 0.75;
+    // Zoom slightly into the subject: hides thin white borders on exports too.
+    var zoom = hasAllLayers ? 1.0 : 1.10;
+    var bw = bbox.width * zoom;
+    var bh = bbox.height * zoom;
+    var cx = focus.x;
+    var cy = focus.y;
+
+    var w = Math.max(bw, bh * aspect);
+    var h = w / aspect;
+    if (h < bh) { h = bh; w = h * aspect; }
+
+    // Anchor the face at ~40% of the stage height so the bust fills the rest.
+    var x = cx - w * 0.5;
+    var y = cy - h * 0.40;
+
+    svg.setAttribute("viewBox", x.toFixed(2) + " " + y.toFixed(2) + " " + w.toFixed(2) + " " + h.toFixed(2));
+    svg.setAttribute("preserveAspectRatio", "xMidYMid slice");
+    svg.setAttribute("width", "100%");
+    svg.setAttribute("height", "100%");
+  }
+
+  // ---------------------------------------------------------------------
+  // Layer transforms
+  // ---------------------------------------------------------------------
+  function setT(node, s) { if (node) node.setAttribute("transform", s); }
+  function round(v, p) { var m = p || 1000; return Math.round(v * m) / m; }
+
+  // For a raster-only SVG, wrap the content once so we can still breathe,
+  // sway and tilt it without breaking the look.
+  if (!hasAllLayers) {
+    state.mode = "image";
+    try {
+      var wrapper = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      wrapper.setAttribute("id", "auto-rig-image");
+      while (svg.firstChild) wrapper.appendChild(svg.firstChild);
+      svg.appendChild(wrapper);
+      X.auto = wrapper;
+    } catch (e) { /* ignore */ }
+  }
+
+  // Per-layer pivots for the rigged character.
+  var PIVOT = {
+    head: [300, 402],
+    hairBack: [300, 120],
+    hairFrontL: [290, 120],
+    hairFrontR: [310, 120],
+    bangs: [300, 112],
+    browL: [254, 238],
+    browR: [346, 238],
+    eyeL: [256, 282],
+    eyeR: [344, 282],
+    mouth: [300, 352],
+    blush: [300, 326],
+    armL: [168, 550],
+    armR: [436, 552],
+    handL: [98, 760],
+    handR: [512, 520],
+    torso: [300, 800]
+  };
+
+  function rot(node, deg, cx, cy) {
+    setT(node, "rotate(" + round(deg, 100) + " " + cx + " " + cy + ")");
+  }
+  function trans(node, dx, dy) {
+    setT(node, "translate(" + round(dx, 100) + " " + round(dy, 100) + ")");
+  }
+  function transRot(node, dx, dy, deg, cx, cy) {
+    setT(node, "translate(" + round(dx, 100) + " " + round(dy, 100) + ") rotate(" + round(deg, 100) + " " + cx + " " + cy + ")");
+  }
+  function transScale(node, dx, dy, sx, sy, cx, cy) {
+    setT(node, "translate(" + round(dx, 100) + " " + round(dy, 100) + ") translate(" + cx + " " + cy + ") scale(" + round(sx, 1000) + " " + round(sy, 1000) + ") translate(" + (-cx) + " " + (-cy) + ")");
+  }
+
+  // Smooth value chase (frame-rate independent).
+  function chase(cur, target, rate, dt) {
+    var k = 1 - Math.exp(-rate * dt);
+    return cur + (target - cur) * k;
+  }
+
+  // ---------------------------------------------------------------------
+  // Frame loop
+  // ---------------------------------------------------------------------
+  function ease(t) { return t * t * (3 - 2 * t); }
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  function blinkAmount(t) {
+    // Random natural blinking with an occasional double blink.
+    if (t >= state.nextBlink) {
+      state.blinkStart = t;
+      var double = Math.random() < 0.22;
+      state.nextBlink = t + (double ? 0.34 : 2.4 + Math.random() * 2.8);
+    }
+    var bt = t - state.blinkStart;
+    var dur = 0.24;
+    if (bt < 0 || bt > dur) return 0;
+    var u = bt / dur;
+    if (u < 0.28) return ease(u / 0.28);            // close fast
+    if (u < 0.46) return 1;                         // hold
+    return 1 - ease((u - 0.46) / 0.54);             // open slower
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    var dt = (now - state.lastFrame) / 1000;
+    if (dt < 1 / (config.targetFps + 4)) return;    // light throttle for low-end devices
+    if (!isFinite(dt) || dt > 0.25) dt = 0.05;
+    state.lastFrame = now;
+    var t = now / 1000;
+    var I = clamp(config.intensity, 0, 1.6);
+    var swayOn = config.idleSway ? 1 : 0;
+
+    // Amplitude smoothing: fast attack, softer release.
+    var ampTarget = clamp(state.speaking ? state.amplitude * config.lipSensitivity : 0, 0, 1.35);
+    state.ampSmooth = chase(state.ampSmooth, ampTarget, ampTarget > state.ampSmooth ? 22 : 9, dt);
+    var amp = clamp(state.ampSmooth, 0, 1);
+
+    // Emotion weights blend smoothly.
+    var w = state.weights;
+    for (var i = 0; i < EMOTIONS.length; i++) {
+      var name = EMOTIONS[i];
+      w[name] = chase(w[name], state.emotion === name ? 1 : 0, 6.5, dt);
+    }
+    var happy = w.happy, shy = w.shy, thinking = w.thinking, surprised = w.surprised;
+
+    var blink = blinkAmount(t);
+    var TAU = Math.PI * 2;
+
+    // Idle oscillators.
+    var breath = Math.sin(t * TAU / 4.4) * swayOn;
+    var breath2 = Math.sin(t * TAU / 4.4 - 0.6) * swayOn;
+    var sway = Math.sin(t * TAU / 6.7) * swayOn;
+    var swayLag = Math.sin(t * TAU / 6.7 - 0.9) * swayOn;
+    var micro = Math.sin(t * TAU / 2.9 + 0.4) * swayOn;
+    var micro2 = Math.sin(t * TAU / 3.7 + 1.3) * swayOn;
+    var listen = state.listening ? 1 : 0;
+
+    if (hasAllLayers) {
+      // ----- breathing / torso -----
+      var torsoY = breath * 2.2 * I - amp * 1.2;
+      trans(R["layer-torso"], 0, torsoY);
+
+      // ----- head: yaw / pitch / roll -----
+      var yaw = (sway * 2.6 + micro * 0.9 + yawFromTime(t) * 0.8) * I * swayOn;
+      var pitch = (breath2 * 1.5 - shy * 7 + thinking * 2.5 - surprised * 4 + listen * 2.0) * I;
+      var roll = (swayLag * 1.3 + micro2 * 0.5 + shy * 6 - thinking * 4 + listen * 5) * I;
+      var headDX = yaw * 1.6 - thinking * 4;
+      var headDY = torsoY * 1.05 + pitch * 0.9 + (happy * Math.abs(Math.sin(t * TAU / 1.1)) * 1.6);
+      transRot(R["layer-head-group"], headDX, headDY, roll + yaw * 0.35, PIVOT.head[0], PIVOT.head[1]);
+
+      // ----- neck follows the torso -----
+      trans(R["layer-neck"], 0, torsoY * 0.5);
+
+      // ----- hair sway (with lag and a small reaction to speech) -----
+      var hairAmp = (1.0 + amp * 0.5) * I;
+      rot(R["layer-hair-back"], (sway * 1.7 + Math.sin(t * TAU / 5.9 - 1.4) * 0.8) * hairAmp, PIVOT.hairBack[0], PIVOT.hairBack[1]);
+      rot(R["layer-hair-front-left"], (swayLag * 1.3 + Math.sin(t * TAU / 4.9 - 0.8) * 0.6 + yaw * 0.35) * hairAmp, PIVOT.hairFrontL[0], PIVOT.hairFrontL[1]);
+      rot(R["layer-hair-front-right"], (swayLag * 1.3 + Math.sin(t * TAU / 5.3 - 1.1) * 0.6 + yaw * 0.35) * hairAmp, PIVOT.hairFrontR[0], PIVOT.hairFrontR[1]);
+      rot(R["layer-bangs"], (micro * 0.35 + amp * 0.3 * Math.sin(t * 15)) * I, PIVOT.bangs[0], PIVOT.bangs[1]);
+
+      // ----- eyes: blink + gaze + emotion -----
+      var eyeOpen = 1 - blink * 0.93;
+      var happySquint = happy * 0.16;
+      var eyeScaleY = eyeOpen * (1 - happySquint + surprised * 0.14);
+      var eyeScaleX = 1 + surprised * 0.06 - thinking * 0.04;
+      var gazeX = (thinking * -2.6 + yaw * 0.5 + Math.sin(t * TAU / 9.1) * 1.1 * swayOn) * I;
+      var gazeY = (thinking * -2.2 + surprised * -1.2) * I;
+      transScale(R["eye-left"], gazeX, gazeY, eyeScaleX, eyeScaleY, PIVOT.eyeL[0], PIVOT.eyeL[1]);
+      transScale(R["eye-right"], gazeX, gazeY, eyeScaleX, eyeScaleY, PIVOT.eyeR[0], PIVOT.eyeR[1]);
+
+      var lidOpacity = clamp(blink * 1.25, 0, 1);
+      if (X.lidL) X.lidL.setAttribute("opacity", round(lidOpacity, 100));
+      if (X.lidR) X.lidR.setAttribute("opacity", round(lidOpacity, 100));
+
+      // ----- brows -----
+      var browLift = (happy * 4.5 + surprised * 10 + thinking * 2 - shy * 1.5) * I;
+      var browTilt = (thinking * -7 + shy * -5 + surprised * 4) * I;
+      // brows are children of the head group, so they only need local offsets
+      if (X.browL) {
+        X.browL.setAttribute("transform",
+          "rotate(" + round(-browTilt, 100) + " " + PIVOT.browL[0] + " " + PIVOT.browL[1] + ") translate(" + round(thinking * -1.5, 100) + " " + round(-browLift, 100) + ")");
+      }
+      if (X.browR) {
+        X.browR.setAttribute("transform",
+          "rotate(" + round(browTilt, 100) + " " + PIVOT.browR[0] + " " + PIVOT.browR[1] + ") translate(" + round(thinking * -1.5, 100) + " " + round(-browLift * (1 + thinking * 0.35), 100) + ")");
+      }
+
+      // ----- mouth: amplitude-driven lip-sync + emotion shape -----
+      var baseOpen = surprised * 0.55 + happy * 0.10 + thinking * 0.05 + amp * 0.95;
+      var open = clamp(baseOpen, 0, 1.15);
+      var mouthSY = 0.06 + open * 0.92;
+      var mouthSX = 0.80 + open * 0.22 + happy * 0.22 - surprised * 0.18;
+      if (X.mouthOpen) {
+        X.mouthOpen.setAttribute("opacity", round(clamp(open * 5, 0, 1), 100));
+        transScale(X.mouthOpen, 0, 0, mouthSX, mouthSY, PIVOT.mouth[0], PIVOT.mouth[1]);
+      }
+      if (X.mouthUpper) {
+        setT(X.mouthUpper, "translate(0 " + round(-happy * 2.2 + shy * 1.0 + surprised * 1.5 - amp * 1.2, 100) + ") translate(300 349) scale(" + round(1 + happy * 0.12 - surprised * 0.16, 1000) + " 1) translate(-300 -349)");
+      }
+      if (X.mouthLower) {
+        X.mouthLower.setAttribute("opacity", round(clamp(0.75 - open * 0.75, 0.12, 0.75), 100));
+        setT(X.mouthLower, "translate(300 358) scale(" + round(1 + happy * 0.12 - surprised * 0.2, 1000) + " " + round(1 + happy * 0.2 + shy * 0.15, 1000) + ") translate(-300 -358)");
+      }
+
+      // ----- blush -----
+      var blushOp = clamp(0.32 + shy * 0.62 + happy * 0.26 + surprised * 0.12, 0, 1);
+      if (R["layer-blush"]) {
+        R["layer-blush"].setAttribute("opacity", round(blushOp, 1000));
+        transScale(R["layer-blush"], 0, 0, 1 + shy * 0.08, 1 + shy * 0.1, PIVOT.blush[0], PIVOT.blush[1]);
+      }
+
+      // ----- arms and hands -----
+      var waveT = (t - state.waveStart) / 2.3;
+      var waving = waveT >= 0 && waveT <= 1;
+      var waveEnv = waving ? Math.sin(Math.PI * waveT) : 0;
+      var waveAngle = waving ? Math.sin(waveT * TAU * 2.0) * 21 * ease(clamp(waveT * 6, 0, 1)) : 0;
+
+      rot(R["layer-arm-left"], (-sway * 1.0 + breath * 0.6) * I, PIVOT.armL[0], PIVOT.armL[1]);
+      var armRAngle = (swayLag * 0.8 + breath * 0.5 - happy * 2.0 - waveEnv * 7.0) * I;
+      trans(R["layer-arm-right"], 0, torsoY * 0.6);
+      rot(R["layer-arm-right"], armRAngle, PIVOT.armR[0], PIVOT.armR[1]);
+
+      trans(R["layer-hand-left"], 0, torsoY * 0.6);
+      rot(R["layer-hand-left"], (swayLag * 2.0 + micro * 1.0) * I, PIVOT.handL[0], PIVOT.handL[1]);
+
+      trans(R["layer-hand-right"], 0, torsoY * 0.6);
+      rot(R["layer-hand-right"], waveAngle + (swayLag * 1.6 + micro2 * 0.8) * I, PIVOT.handR[0], PIVOT.handR[1]);
+
+      // ----- speaking recoil: tiny overall pulse -----
+      if (X.root) {
+        var pulse = 1 + amp * 0.006;
+        setT(X.root, "translate(300 " + round(400 + torsoY * 0.4, 100) + ") scale(" + round(pulse, 1000) + " " + round(1 + (breath * 0.004 + amp * 0.006) * I, 1000) + ") translate(-300 -400)");
+      }
+    } else if (X.auto) {
+      // Image mode: gentle life for a flat raster export.
+      var bob = breath * 3.0 * I;
+      var tilt = (sway * 1.6 + micro * 0.6) * I;
+      transRot(X.auto, yawFromTime(t) * 2 * I, bob + amp * 1.5, tilt, (bbox ? focus.x : 300), (bbox ? focus.y : 300));
+    }
+  }
+
+  function yawFromTime(t) { return Math.sin(t * Math.PI * 2 / 8.3); }
+
+  // ---------------------------------------------------------------------
+  // Public API called from the Android side through evaluateJavascript.
+  // ---------------------------------------------------------------------
+  window.InayaRig = {
+    setAmplitude: function (v) {
+      var n = Number(v);
+      state.amplitude = isFinite(n) ? clamp(n, 0, 1.5) : 0;
+    },
+    setSpeaking: function (b) {
+      state.speaking = !!b;
+      if (!state.speaking) state.amplitude = 0;
+    },
+    setListening: function (b) {
+      state.listening = !!b;
+    },
+    setEmotion: function (name) {
+      var n = String(name || "neutral").toLowerCase();
+      if (EMOTIONS.indexOf(n) >= 0) state.emotion = n;
+    },
+    wave: function () {
+      state.waveStart = performance.now() / 1000;
+    },
+    setConfig: function (c) {
+      if (!c) return;
+      if (isFinite(Number(c.intensity))) config.intensity = clamp(Number(c.intensity), 0, 1.6);
+      if (isFinite(Number(c.lipSensitivity))) config.lipSensitivity = clamp(Number(c.lipSensitivity), 0.2, 2.5);
+      if (typeof c.idleSway === "boolean") config.idleSway = c.idleSway;
+      if (isFinite(Number(c.targetFps))) config.targetFps = clamp(Number(c.targetFps), 20, 60);
+    },
+    getMode: function () { return state.mode; },
+    refresh: function () { measure(); }
+  };
+
+  // Boot.
+  function boot() {
+    measure();
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () { fit(); }).observe(stage);
+    }
+    window.addEventListener("resize", fit);
+    window.addEventListener("orientationchange", function () { setTimeout(fit, 120); });
+    requestAnimationFrame(function (n) {
+      state.lastFrame = n;
+      state.nextBlink = n / 1000 + 1.8;
+      state.ready = true;
+      requestAnimationFrame(frame);
+      try {
+        if (window.InayaAndroid && window.InayaAndroid.onRigReady) {
+          window.InayaAndroid.onRigReady(state.mode, hasAllLayers);
+        }
+      } catch (e) { /* bridge is optional */ }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+</body>
+</html>

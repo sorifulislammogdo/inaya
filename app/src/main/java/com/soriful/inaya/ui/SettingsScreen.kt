@@ -1,0 +1,659 @@
+// Inaya — Copyright 2026 Soriful Islam Mogdo (Mogdo Studio)
+// Licensed under the Apache License, Version 2.0.
+package com.soriful.inaya.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.soriful.inaya.R
+import com.soriful.inaya.data.LLM_PRESETS
+import com.soriful.inaya.data.LlmProvider
+import com.soriful.inaya.data.VOICE_MODEL_PRESETS
+import com.soriful.inaya.ui.theme.InayaBg
+import com.soriful.inaya.ui.theme.InayaError
+import com.soriful.inaya.ui.theme.InayaOnSurface
+import com.soriful.inaya.ui.theme.InayaOnSurfaceDim
+import com.soriful.inaya.ui.theme.InayaPeach
+import com.soriful.inaya.ui.theme.InayaSage
+import com.soriful.inaya.ui.theme.InayaSurface
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SettingsRoute(
+    onBack: () -> Unit,
+    onOpenMemories: () -> Unit,
+    vm: SettingsViewModel = viewModel()
+) {
+    val settings by vm.settings.collectAsState()
+    val keys by vm.keys.collectAsState()
+    val routingTest by vm.routingTest.collectAsState()
+    val voiceMessage by vm.voiceMessage.collectAsState()
+    val voiceModels by vm.voiceModels.collectAsState()
+    val showModels by vm.showModels.collectAsState()
+    val modelsLoading by vm.modelsLoading.collectAsState()
+    val storageMessage by vm.storageMessage.collectAsState()
+    val busy by vm.busy.collectAsState()
+    val memoryCount by vm.memoryCount.collectAsState()
+    val messageCount by vm.messageCount.collectAsState()
+
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) vm.exportBackup(uri)
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importBackup(uri)
+    }
+
+    Scaffold(
+        containerColor = InayaBg,
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = InayaBg,
+                    titleContentColor = InayaOnSurface,
+                    navigationIconContentColor = InayaOnSurface
+                )
+            )
+        }
+    ) { padding ->
+        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            val tabs = listOf("LLM", "Voice", "Memory", "Avatar", "About")
+            ScrollableTabRow(
+                selectedTabIndex = tab,
+                containerColor = InayaBg,
+                contentColor = InayaPeach,
+                edgePadding = 8.dp
+            ) {
+                tabs.forEachIndexed { index, title ->
+                    Tab(
+                        selected = tab == index,
+                        onClick = { tab = index },
+                        text = {
+                            Text(
+                                text = title,
+                                fontWeight = if (tab == index) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                when (tab) {
+                    0 -> LlmTab(settings, keys, routingTest, vm)
+                    1 -> VoiceTab(settings, keys, voiceMessage, modelsLoading, vm)
+                    2 -> MemoryTab(
+                        memoryCount = memoryCount,
+                        messageCount = messageCount,
+                        busy = busy,
+                        message = storageMessage,
+                        onOpenMemories = onOpenMemories,
+                        onExport = {
+                            val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                            exportLauncher.launch("inaya-backup-$stamp.json")
+                        },
+                        onImport = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onClearChat = { confirmClear = true }
+                    )
+                    3 -> AvatarTab(settings, vm)
+                    else -> AboutTab()
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (showModels) {
+        AlertDialog(
+            onDismissRequest = vm::dismissModels,
+            title = { Text("ElevenLabs models") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    voiceModels.forEach { model ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { vm.selectVoiceModel(model.id) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = settings.voiceModel == model.id, onClick = null)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(model.name, style = MaterialTheme.typography.bodyMedium, color = InayaOnSurface)
+                                Text(model.id, style = MaterialTheme.typography.bodySmall, color = InayaOnSurfaceDim)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = vm::dismissModels) { Text("Close") }
+            }
+        )
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear chat history?") },
+            text = { Text("This deletes all saved chat messages on this device. Your saved memories stay.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.clearChatHistory()
+                    confirmClear = false
+                }) { Text("Clear", color = InayaError) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tab 1: LLM keys & routing
+// ---------------------------------------------------------------------------
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LlmTab(
+    settings: com.soriful.inaya.data.AppSettings,
+    keys: SettingsViewModel.Keys,
+    routingTest: SettingsViewModel.RoutingTest,
+    vm: SettingsViewModel
+) {
+    SectionCard("API keys", "Saved only on this device in encrypted storage. Keys are never hardcoded, uploaded or committed.") {
+        SecretField("Google Gemini API key", keys.gemini, vm::onGeminiKey)
+        SecretField("OpenRouter API key", keys.openrouter, vm::onOpenRouterKey)
+        SecretField("Groq API key", keys.groq, vm::onGroqKey)
+    }
+
+    SectionCard("Routing", "Auto mode picks the best working provider and fails over on rate limits, timeouts or network errors.") {
+        SwitchRow(
+            title = "Manual override",
+            subtitle = if (settings.manualRouting) "Inaya tries the selected provider first, then falls back to others." else "Auto mode is on.",
+            checked = settings.manualRouting,
+            onChange = vm::setManualRouting
+        )
+        if (settings.manualRouting) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LlmProvider.entries.forEach { provider ->
+                    FilterChip(
+                        selected = settings.manualProvider == provider.id,
+                        onClick = { vm.setManualProvider(provider) },
+                        label = { Text(provider.label) }
+                    )
+                }
+            }
+        }
+    }
+
+    LlmProvider.entries.forEach { provider ->
+        SectionCard(provider.label, "Type any model ID. Presets are only shortcuts, so new models always work.") {
+            OutlinedTextField(
+                value = settings.modelFor(provider),
+                onValueChange = { vm.setModel(provider, it) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Model ID") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LLM_PRESETS.filter { it.provider == provider }.forEach { preset ->
+                    FilterChip(
+                        selected = settings.modelFor(provider) == preset.model,
+                        onClick = { vm.setModel(provider, preset.model) },
+                        label = { Text(preset.label) }
+                    )
+                }
+            }
+        }
+    }
+
+    SectionCard("Connection test", "Sends a tiny prompt to each configured provider and remembers the first one that answers.") {
+        Button(
+            onClick = vm::testAndAutoSelect,
+            enabled = routingTest !is SettingsViewModel.RoutingTest.Running,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            if (routingTest is SettingsViewModel.RoutingTest.Running) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF2B1606))
+                Spacer(Modifier.width(8.dp))
+                Text("Testing…")
+            } else {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Test & Auto-Select")
+            }
+        }
+        when (val r = routingTest) {
+            is SettingsViewModel.RoutingTest.Done -> {
+                val ok = r.outcome.picked != null
+                Text(
+                    text = r.outcome.message,
+                    color = if (ok) InayaSage else InayaError,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                r.outcome.attempts.forEach { attempt ->
+                    Text(
+                        text = (if (attempt.ok) "✓ " else "✗ ") + "${attempt.provider} · ${attempt.model} — ${attempt.message} (${attempt.latencyMs} ms)",
+                        color = InayaOnSurfaceDim,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            else -> Unit
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tab 2: Voice / TTS
+// ---------------------------------------------------------------------------
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoiceTab(
+    settings: com.soriful.inaya.data.AppSettings,
+    keys: SettingsViewModel.Keys,
+    voiceMessage: String?,
+    modelsLoading: Boolean,
+    vm: SettingsViewModel
+) {
+    SectionCard("ElevenLabs voice", "Add your own xi-api-key, a Bengali voice ID and a model ID. Any future model ID can be typed in.") {
+        SecretField("ElevenLabs xi-api-key", keys.elevenlabs, vm::onElevenLabsKey)
+        OutlinedTextField(
+            value = settings.voiceId,
+            onValueChange = vm::setVoiceId,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Voice ID (e.g. a Bengali voice)") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
+        )
+        OutlinedTextField(
+            value = settings.voiceModel,
+            onValueChange = vm::setVoiceModel,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Model ID") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VOICE_MODEL_PRESETS.forEach { preset ->
+                FilterChip(
+                    selected = settings.voiceModel.trim() == preset,
+                    onClick = { vm.setVoiceModel(preset) },
+                    label = { Text(preset, fontSize = 12.sp) }
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(
+                onClick = vm::fetchModels,
+                enabled = !modelsLoading,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                if (modelsLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(17.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(if (modelsLoading) "Fetching…" else "Fetch Models", fontSize = 13.sp)
+            }
+            OutlinedButton(
+                onClick = vm::testVoice,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Test voice", fontSize = 13.sp)
+            }
+        }
+        if (!voiceMessage.isNullOrBlank()) {
+            Text(voiceMessage, color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+
+    SectionCard("Playback options", "Voice never blocks the chat. If one engine fails, Inaya keeps talking.") {
+        SwitchRow(
+            title = "Emotion / delivery tags",
+            subtitle = "Send tags like [confident] or [softly] to ElevenLabs. If the model rejects them, Inaya retries once with plain text and then falls back.",
+            checked = settings.useEmotionTags,
+            onChange = vm::setUseEmotionTags
+        )
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        SwitchRow(
+            title = "Local TTS fallback",
+            subtitle = "When ElevenLabs quota ends, the key is missing or the network fails, use Android local TTS (Bangla / English).",
+            checked = settings.localTtsFallback,
+            onChange = vm::setLocalTtsFallback
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tab 3: Memory & storage
+// ---------------------------------------------------------------------------
+@Composable
+private fun MemoryTab(
+    memoryCount: Int,
+    messageCount: Int,
+    busy: Boolean,
+    message: String?,
+    onOpenMemories: () -> Unit,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+    onClearChat: () -> Unit
+) {
+    SectionCard("Local memory", "Chats and memories live only in the on-device database. Nothing is stored in the cloud.") {
+        Text(
+            text = "$memoryCount saved memories · $messageCount chat messages",
+            color = InayaOnSurface,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Button(onClick = onOpenMemories, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Open Memory Manager")
+        }
+    }
+
+    SectionCard("Backup", "Export or import memories and chat history as a local JSON file.") {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = onExport, enabled = !busy, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                Text("Export JSON")
+            }
+            OutlinedButton(onClick = onImport, enabled = !busy, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) {
+                Text("Import JSON")
+            }
+        }
+        OutlinedButton(
+            onClick = onClearChat,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = InayaError)
+        ) {
+            Text("Clear chat history")
+        }
+        if (busy) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = InayaPeach)
+                Spacer(Modifier.width(8.dp))
+                Text("Working…", color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (!message.isNullOrBlank()) {
+            Text(message, color = InayaSage, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tab 4: Avatar & motion
+// ---------------------------------------------------------------------------
+@Composable
+private fun AvatarTab(settings: com.soriful.inaya.data.AppSettings, vm: SettingsViewModel) {
+    SectionCard("Avatar & motion", "Tune the live avatar. Lower values give smoother animation on slower phones.") {
+        SliderRow(
+            title = "Animation intensity",
+            value = settings.animationIntensity,
+            valueText = String.format(Locale.US, "%.2f×", settings.animationIntensity),
+            range = 0f..1.5f,
+            onChange = vm::setAnimationIntensity
+        )
+        SliderRow(
+            title = "Lip-sync sensitivity",
+            value = settings.lipSyncSensitivity,
+            valueText = String.format(Locale.US, "%.2f×", settings.lipSyncSensitivity),
+            range = 0.3f..2.2f,
+            onChange = vm::setLipSyncSensitivity
+        )
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        SwitchRow(
+            title = "Idle sway",
+            subtitle = "Gentle breathing, hair sway and head movement while Inaya is quiet.",
+            checked = settings.idleSway,
+            onChange = vm::setIdleSway
+        )
+    }
+
+    SectionCard("Rig details", null) {
+        Text(
+            text = "Motion is code-driven: smooth value interpolation of SVG layers for blinking, lip-sync, breathing, hair sway, head tilt and hand gestures. No frame swapping. If the SVG asset is a plain image wrapper, the rig automatically falls back to gentle image motion.",
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tab 5: About
+// ---------------------------------------------------------------------------
+@Composable
+private fun AboutTab() {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_inaya_logo),
+            contentDescription = "Inaya logo",
+            modifier = Modifier.size(96.dp)
+        )
+        Spacer(Modifier.height(10.dp))
+        Text("Inaya", style = MaterialTheme.typography.headlineMedium, color = InayaOnSurface)
+        Text("Version 1.0.0", style = MaterialTheme.typography.bodyMedium, color = InayaOnSurfaceDim)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Created by Soriful Islam Mogdo · Mogdo Studio",
+            style = MaterialTheme.typography.bodyMedium,
+            color = InayaPeach,
+            textAlign = TextAlign.Center
+        )
+    }
+
+    SectionCard("Copyright & license", null) {
+        Text(
+            "Copyright © 2026 Soriful Islam Mogdo (Mogdo Studio).\nLicensed under the Apache License, Version 2.0. You may use, modify and share this app under the terms of that license.",
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+
+    SectionCard("Privacy", null) {
+        Text(
+            "Inaya is bring-your-own-key (BYOK). API keys are stored only on this device in encrypted storage. Chats, memories and settings stay in the local database. Data leaves the device only when Inaya calls the AI provider you configured, or when you export a backup yourself. Inaya does not capture your screen or control other apps.",
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+
+    SectionCard("Build", null) {
+        Text(
+            "Package: com.soriful.inaya\nAvatar: app/src/main/assets/avatar/inaya_avatar.svg\nProviders: Google Gemini, OpenRouter, Groq, ElevenLabs + Android local TTS",
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared pieces
+// ---------------------------------------------------------------------------
+@Composable
+private fun SectionCard(title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = InayaSurface,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.07f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = InayaOnSurface)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = InayaOnSurfaceDim)
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SecretField(label: String, value: String, onChange: (String) -> Unit) {
+    var visible by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        trailingIcon = {
+            IconButton(onClick = { visible = !visible }) {
+                Icon(
+                    imageVector = if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    contentDescription = if (visible) "Hide key" else "Show key"
+                )
+            }
+        }
+    )
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = InayaOnSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            if (subtitle != null) {
+                Text(subtitle, color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun SliderRow(
+    title: String,
+    value: Float,
+    valueText: String,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit
+) {
+    var local by remember(value) { mutableFloatStateOf(value.coerceIn(range.start, range.endInclusive)) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = InayaOnSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(valueText, color = InayaPeach, style = MaterialTheme.typography.labelLarge)
+        }
+        Slider(
+            value = local,
+            onValueChange = { local = it },
+            onValueChangeFinished = { onChange(local) },
+            valueRange = range
+        )
+    }
+}

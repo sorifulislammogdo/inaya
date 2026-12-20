@@ -1,0 +1,22 @@
+Inaya
+Copyright 2026 Soriful Islam Mogdo (Mogdo Studio)
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.
+
+Project: Inaya — BYOK Android AI companion with a live 2D video-call style avatar.
+Owner and maintainer: Soriful Islam Mogdo (Mogdo Studio).
+
+Third-party components used by this application (all fetched at build time,
+none bundled as source in this repository):
+  - AndroidX / Jetpack Compose / Room / Navigation / Lifecycle — Apache License 2.0
+  - OkHttp — Apache License 2.0
+  - Kotlin and kotlinx.coroutines — Apache License 2.0
+
+Inaya talks to the following third-party services only when the user provides
+their own API keys. Keys are stored on-device in encrypted storage and are never
+committed to this repository:
+  - Google Gemini API
+  - OpenRouter API
+  - Groq API
+  - ElevenLabs API (optional, with automatic local Android TTS fallback)

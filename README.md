@@ -1,2 +1,235 @@
-# inaya
-Inaya — BYOK Android AI companion &amp; assistant with a live 2D video-call-style avatar, ElevenLabs-to-local-TTS fallback, multi-room profiles, and GitHub Actions APK builds.
+# Inaya
+
+**Inaya** is a bring-your-own-key (BYOK) Android AI companion with a live 2D
+video-call-style avatar, a local on-device memory, multi-provider LLM routing,
+and realistic voice output with automatic local TTS fallback.
+
+- **App name:** Inaya
+- **Package / applicationId:** `com.soriful.inaya`
+- **Version:** 1.0.0
+- **Created by:** Soriful Islam Mogdo · Mogdo Studio
+- **License:** Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE))
+
+---
+
+## Highlights
+
+| Area | What it does |
+| --- | --- |
+| Live avatar call screen | Top ~68% is the live rigged `inaya_avatar.svg` stage (WebView + JS/CSS value interpolation). Bottom ~32% is a compact Bangla/English chat and subtitle panel with mic and text input. |
+| Avatar rig | Idle breathing, hair sway, natural blinking, head yaw/pitch, real audio-amplitude lip-sync, and emotion gestures (`neutral`, `happy`, `shy`, `thinking`, `surprised`, hand wave). |
+| Local memory | Room (SQLite) + FTS4 indexes. Facts, preferences, names, dates and periodic conversation summaries are saved on-device, searched locally, and injected into the LLM prompt. |
+| Memory Manager | View, search, add, edit, delete, export and import local memories, and review or clear chat history. |
+| LLM engine | Google Gemini, OpenRouter and Groq with **Auto mode** (health-aware ordering + failover on `429` / timeout / network / auth errors) and **Manual override** with free-text model IDs and preset chips. |
+| Voice | ElevenLabs TTS with free-text model ID (default `eleven_v4`), dynamic "Fetch Models", `xi-api-key`, Bengali voice ID, emotion/delivery tags with safe plain-text retry, and automatic Android local TTS fallback (Bangla/English). |
+| Settings | Tabs for LLM, Voice, Memory & Storage, Avatar & Motion, and About. |
+| Privacy | Zero hardcoded API keys. Keys live only in `EncryptedSharedPreferences`. Chats and memories live only in the local Room database. Cloud backup and device transfer are disabled. |
+
+**Explicitly excluded:** screen sharing, screen capture, screen reading,
+`MediaProjection`, `AccessibilityService`, and controlling other apps.
+
+---
+
+## Install the APK
+
+### Option 1 — GitHub Actions (recommended)
+
+Every push to `main` and every manual run of **Actions → Android Debug APK → Run workflow**
+builds the app with JDK 17 + Android SDK and uploads `app-debug.apk`.
+
+1. Open the **Actions** tab of the repository.
+2. Select **Android Debug APK** → latest green run.
+3. Download the artifact **inaya-debug-apk** and unzip it.
+4. Copy `app-debug.apk` to your Android phone and install it (allow "install unknown apps" for your file manager).
+
+### Option 2 — Build locally
+
+Requirements: JDK 17 and Android SDK Platform 35 + Build-Tools 35.
+
+```bash
+./gradlew assembleDebug
+# APK: app/build/outputs/apk/debug/app-debug.apk
+```
+
+On Windows use `gradlew.bat assembleDebug`.
+
+---
+
+## First run
+
+1. Open Inaya. The avatar stage appears with the chat panel below it.
+2. Tap the **Settings** icon (top right) → **LLM**.
+3. Paste at least one API key: Google Gemini, OpenRouter or Groq.
+4. (Optional) Keep **Manual override** off for Auto mode, or turn it on and pick a provider.
+5. Tap **Test & Auto-Select**. Inaya checks each configured provider and remembers the first healthy one.
+6. (Optional) Open the **Voice** tab:
+   - Paste your ElevenLabs `xi-api-key` and a Bengali `voice_id`.
+   - Keep or edit the model ID (`eleven_v4` by default) and tap **Fetch Models** to list models available to your key.
+   - Tap **Test voice**.
+7. Go back to the call screen and say hello. Inaya replies in the language you write in, speaks the reply, and saves useful facts to local memory.
+
+No key yet? Inaya still runs, and the chat shows a clear message asking you to add a key.
+
+---
+
+## How it works
+
+### 1. Live avatar
+
+- Asset: [`app/src/main/assets/avatar/inaya_avatar.svg`](app/src/main/assets/avatar/inaya_avatar.svg).
+  It is a fully vector, rigged character with these layer IDs:
+  `layer-hair-back`, `layer-arm-left`, `layer-hand-left`, `layer-arm-right`,
+  `layer-hand-right`, `layer-torso`, `layer-neck`, `layer-head-group`,
+  `layer-brows`, `eye-left`, `eye-right`, `layer-mouth`, `layer-blush`,
+  `layer-hair-front-left`, `layer-hair-front-right`, `layer-bangs`.
+- Rig page: [`app/src/main/assets/avatar/rig.html`](app/src/main/assets/avatar/rig.html).
+  It is loaded inline into a hardware-accelerated `WebView`. A single
+  `requestAnimationFrame` loop (throttled to ~34 fps for low-end phones)
+  interpolates layer transforms with exponential smoothing. There is no frame
+  swapping: every movement is a continuous value.
+- **Framing:** at runtime the rig measures the SVG bounds and computes a new
+  `viewBox` + `preserveAspectRatio` for the actual stage aspect ratio, anchored
+  on the face. White frames and outer margins are cropped, so no blank side or
+  bottom bands appear on any device.
+- **Bring your own SVG:** replace `inaya_avatar.svg` with your own export.
+  If the file does not contain the layer IDs (for example a raster image
+  wrapped in an `<image>` tag), the rig detects this and falls back to gentle
+  image motion (breathing, sway, tilt) while still cropping to the subject.
+
+### 2. Lip-sync
+
+- **ElevenLabs audio:** `PcmEnvelope` decodes the downloaded MP3 to PCM with
+  `MediaExtractor` + `MediaCodec`, computes a loudness value every 50 ms,
+  normalises it, and streams it to the avatar as the mouth opening level.
+- **Local TTS / decode failure:** a syllable-like synthetic envelope drives the
+  mouth so speech always looks alive.
+
+### 3. Local memory
+
+- Room tables: `memories`, `messages`, and FTS4 indexes `memories_fts`,
+  `messages_fts`.
+- After each user message, a local rule engine extracts names, preferences,
+  dislikes, birthdays, location, work/study facts and "remember …" requests in
+  English, Banglish and Bangla.
+- Every ~10 dialogue lines Inaya asks the LLM for a short summary and stores it
+  as a `summary` memory (best effort, never blocks the chat).
+- Before each reply, Inaya searches local memories (FTS prefix query with LIKE
+  fallback and relevance + recency ranking), adds core identity/preference
+  facts, and injects the result into the system prompt.
+- **Memory Manager** (Settings → Memory → Open Memory Manager) lets you view,
+  search, add, edit and delete memories, browse chat history, and clear it.
+- **Backup:** Settings → Memory → Export JSON / Import JSON.
+
+### 4. LLM routing
+
+- Endpoints:
+  - Gemini: `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`
+    with `x-goog-api-key`.
+  - OpenRouter: `https://openrouter.ai/api/v1/chat/completions` (Bearer).
+  - Groq: `https://api.groq.com/openai/v1/chat/completions` (Bearer).
+- **Auto mode** order: last healthy provider → configured providers sorted by
+  cooldown, failure count and latency. On `429`, `401/403`, `4xx`, timeout or
+  network error, Inaya cools the provider down and tries the next one.
+- **Manual override:** the chosen provider is tried first, then others as
+  fallback. Model IDs are free-text fields, so any current or future model
+  works. Preset chips are shortcuts only.
+- **Test & Auto-Select** sends a tiny `OK` prompt to each provider and stores
+  the first one that answers.
+
+### 5. Voice output
+
+- ElevenLabs: `POST /v1/text-to-speech/{voice_id}?output_format=mp3_44100_128`
+  with `xi-api-key`, free-text `model_id`, and `voice_settings`.
+- **Emotion tags:** when enabled, tags such as `[confident]` and `[softly]` are
+  sent inline. If ElevenLabs answers `400` or `422`, Inaya strips all `[...]`
+  tags and retries once with plain text.
+- **Fallback:** any ElevenLabs failure (missing key, `401`, quota, network)
+  silently falls back to Android `TextToSpeech` with Bangla (`bn-BD`) when the
+  text contains Bengali script, otherwise English, and finally the device
+  default locale. Chat is never interrupted.
+- The mute button on the call screen stops playback and suppresses speech.
+
+### 6. Voice input
+
+- The mic button requests `RECORD_AUDIO`, then opens the system speech
+  recognizer (`RecognizerIntent.ACTION_RECOGNIZE_SPEECH`). The first result is
+  sent as a normal user message. If no recognizer is installed, Inaya shows a
+  short notice.
+
+---
+
+## Permissions
+
+| Permission | Why |
+| --- | --- |
+| `INTERNET` | Call the AI providers you configured. |
+| `RECORD_AUDIO` | Voice input through the system speech recognizer. |
+| `MODIFY_AUDIO_SETTINGS` | Audio playback for voice replies. |
+
+---
+
+## Project structure
+
+```
+.github/workflows/android-debug.yml   CI: build app-debug.apk and upload it as an artifact
+app/src/main/assets/avatar/
+  inaya_avatar.svg                    Rigged vector avatar (all layer IDs)
+  rig.html                            Runtime rig: framing, blinking, lip-sync, gestures
+app/src/main/java/com/soriful/inaya/
+  InayaApp.kt, MainActivity.kt
+  core/AppContainer.kt                Manual dependency container
+  data/                               Models, SettingsRepository, MemoryRepository, ChatRepository
+  data/db/                            Room entities, DAO, database
+  llm/                                LlmEngine (Gemini/OpenRouter/Groq), PromptBuilder
+  voice/                              TtsManager (ElevenLabs + local TTS), PcmEnvelope
+  ui/                                 CallScreen, CallViewModel, AvatarController, Settings, MemoryManager, theme
+app/src/main/res/
+  drawable/ic_launcher_foreground.xml Adaptive icon foreground (from the avatar face)
+  drawable/ic_inaya_logo.xml          In-app brand mark
+  mipmap-*/ic_launcher*.png           Legacy launcher icons
+design/                               Master icon artwork
+tools/make_icons.py                   Regenerates icons and vector drawables from inaya_avatar.svg
+```
+
+---
+
+## Security notes
+
+- No API keys exist anywhere in the source code or git history.
+- Keys are stored with `EncryptedSharedPreferences` (AES-256-SIV / AES-256-GCM,
+  master key in Android Keystore).
+- Memories and chats stay in the app's private Room database. Cloud backup and
+  device-to-device transfer are excluded in `data_extraction_rules.xml`.
+- Cleartext HTTP is disabled. All provider calls use HTTPS.
+- Exported JSON backups are written only where you choose in the system file picker.
+
+---
+
+## Regenerating icons
+
+Icons are derived from the avatar artwork:
+
+```bash
+pip install resvg-py
+python3 tools/make_icons.py
+```
+
+---
+
+## License
+
+```
+Copyright 2026 Soriful Islam Mogdo (Mogdo Studio)
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
