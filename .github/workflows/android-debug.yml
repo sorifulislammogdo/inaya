@@ -76,6 +76,14 @@ jobs:
               exit 1
             fi
           done
+          # The committed debug-only key must sign every CI build. If this digest
+          # changes, older installs can no longer update and CI must stop.
+          EXPECTED_CERT="ce82510036b65c03115a18b4a9890d9a4996bea45505ad0da695d09e55d7bf90"
+          if ! grep -qF "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" /tmp/apksigner.txt; then
+            echo "Signature check failed: APK is not signed with the committed Inaya debug key"
+            exit 1
+          fi
+          echo "v1, v2, v3 signatures verified with the committed debug key ($EXPECTED_CERT)"
 
           echo "== aapt2 dump badging summary =="
           BADGING=/tmp/badging.txt
@@ -84,10 +92,11 @@ jobs:
 
           echo "== Package assertions =="
           grep -q "^package: name='com.soriful.inaya'" "$BADGING"
-          grep -q "^package: .*versionCode='3' versionName='1.0.2'" "$BADGING"
+          grep -q "^package: .*versionCode='4' versionName='1.0.3'" "$BADGING"
           grep -q "^minSdkVersion:'24'" "$BADGING"
           grep -q "^targetSdkVersion:'35'" "$BADGING"
           grep -q "^launchable-activity: name='com.soriful.inaya.MainActivity'" "$BADGING"
+          grep -q "^application-debuggable" "$BADGING"
           echo "package, version, minSdk, targetSdk and launcher activity are correct"
 
           echo "== Zip alignment (4-byte and 16 KB page alignment for native libs) =="
@@ -117,14 +126,97 @@ jobs:
           fi
           echo "provider authorities: ${AUTH:-none}"
 
-          echo "== Native ABIs =="
+          echo "== Merged manifest checks (exported, authorities, permissions, intent-filters) =="
+          python3 - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          A = "{http://schemas.android.com/apk/res/android}"
+          path = "app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml"
+          root = ET.parse(path).getroot()
+          app = root.find("application")
+          errors = []
+          def check(cond, msg):
+              if not cond:
+                  errors.append(msg)
+          check(root.get("package") == "com.soriful.inaya", "package is not com.soriful.inaya")
+          check(root.get(A + "versionCode") == "4", "versionCode is not 4")
+          check(root.get(A + "versionName") == "1.0.3", "versionName is not 1.0.3")
+          sdk = root.find("uses-sdk")
+          check(sdk is not None and sdk.get(A + "minSdkVersion") == "24", "minSdkVersion is not 24")
+          check(sdk is not None and sdk.get(A + "targetSdkVersion") == "35", "targetSdkVersion is not 35")
+          check(app is not None, "missing application element")
+          if app is not None:
+              check(app.get(A + "testOnly") in (None, "false"), "application is marked testOnly")
+              check(app.get(A + "extractNativeLibs") == "true", "extractNativeLibs is not true")
+              check(app.get(A + "debuggable") == "true", "debug APK is not debuggable")
+              check(app.get(A + "name") == "com.soriful.inaya.InayaApp", "wrong Application class")
+
+              acts = app.findall("activity")
+              main = next((a for a in acts if a.get(A + "name") == "com.soriful.inaya.MainActivity"), None)
+              check(main is not None, "MainActivity missing")
+              if main is not None:
+                  check(main.get(A + "exported") == "true", "MainActivity is not exported")
+                  actions = {x.get(A + "name") for f in main.findall("intent-filter") for x in f.findall("action")}
+                  cats = {x.get(A + "name") for f in main.findall("intent-filter") for x in f.findall("category")}
+                  check("android.intent.action.MAIN" in actions, "MainActivity has no MAIN action")
+                  check("android.intent.category.LAUNCHER" in cats, "MainActivity has no LAUNCHER category")
+              for a in acts:
+                  name = a.get(A + "name")
+                  if name != "com.soriful.inaya.MainActivity":
+                      check(a.get(A + "exported") in (None, "false"), "unexpected exported activity: " + str(name))
+
+              providers = app.findall("provider")
+              auths = [p.get(A + "authorities") for p in providers]
+              check(len(auths) == len(set(auths)), "duplicate provider authorities: %s" % auths)
+              check(auths == ["com.soriful.inaya.androidx-startup"], "unexpected provider authorities: %s" % auths)
+              for p in providers:
+                  check(p.get(A + "exported") in (None, "false"), "provider is exported: " + str(p.get(A + "name")))
+
+              for s in app.findall("service"):
+                  check(s.get(A + "exported") in (None, "false"), "unexpected exported service: " + str(s.get(A + "name")))
+
+              for r in app.findall("receiver"):
+                  if r.get(A + "exported") == "true":
+                      check(r.get(A + "permission") == "android.permission.DUMP", "exported receiver without DUMP permission: " + str(r.get(A + "name")))
+
+          declared = {p.get(A + "name"): p.get(A + "protectionLevel") for p in root.findall("permission")}
+          check(set(declared) == {"com.soriful.inaya.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}, "unexpected declared permissions: %s" % sorted(declared))
+          check(all(v in (None, "signature", "0x2") for v in declared.values()), "declared permission is not signature-level")
+          requested = {u.get(A + "name") for u in root.findall("uses-permission")}
+          allowed = {
+              "android.permission.INTERNET",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+              "com.soriful.inaya.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+          }
+          check(requested == allowed, "unexpected uses-permission set: %s" % sorted(requested))
+
+          if errors:
+              for e in errors:
+                  print("Manifest check failed:", e)
+              sys.exit(1)
+          print("manifest OK: testOnly=false, extractNativeLibs=true, launcher exported, provider/service not exported, only DUMP receiver exported, permissions unchanged")
+          PY
+
+          echo "== Native ABIs and ZIP integrity =="
           python3 - <<'PY'
           import sys, zipfile
           apk = "app/build/outputs/apk/debug/app-debug.apk"
           with zipfile.ZipFile(apk) as z:
+              bad_entry = z.testzip()
+              if bad_entry:
+                  print("corrupt ZIP entry:", bad_entry)
+                  sys.exit(1)
               libs = sorted({n.split("/")[1] for n in z.namelist() if n.startswith("lib/")})
               so_entries = [n for n in z.namelist() if n.endswith(".so")]
               stored = [n for n in so_entries if z.getinfo(n).compress_type == 0]
+              arsc = z.getinfo("resources.arsc")
+              if arsc.compress_type != 0:
+                  print("resources.arsc is compressed; targetSdk 30+ requires it stored")
+                  sys.exit(1)
+              if z.getinfo("AndroidManifest.xml") is None or not any(n.startswith("classes") and n.endswith(".dex") for n in z.namelist()):
+                  print("missing AndroidManifest.xml or dex")
+                  sys.exit(1)
+          print("ZIP integrity OK; resources.arsc stored")
           print("native ABIs:", libs or "none (universal pure-JVM APK)")
           print("compressed .so entries:", len(so_entries) - len(stored), "of", len(so_entries))
           bad = [a for a in libs if a not in ("arm64-v8a", "armeabi-v7a")]

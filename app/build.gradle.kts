@@ -15,8 +15,8 @@ android {
         applicationId = "com.soriful.inaya"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -117,5 +117,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
-    debugImplementation("androidx.compose.ui:ui-tooling")
+    // No ui-tooling in the APK: it adds an exported PreviewActivity and extra
+    // debug-only code for no runtime benefit.
 }

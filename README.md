@@ -6,7 +6,7 @@ and realistic voice output with automatic local TTS fallback.
 
 - **App name:** Inaya
 - **Package / applicationId:** `com.soriful.inaya`
-- **Version:** 1.0.2
+- **Version:** 1.0.3
 - **Created by:** Soriful Islam Mogdo · Mogdo Studio
 - **License:** Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE))
 
@@ -42,10 +42,15 @@ builds the app with JDK 17 + Android SDK and uploads `app-debug.apk`.
 3. Download the artifact **inaya-debug-apk** and unzip it.
 4. Copy `app-debug.apk` to your Android phone and install it (allow "install unknown apps" for your file manager).
 
-If an older Inaya debug build was installed, uninstall it once. Older CI runs used a
-new random debug key each time, so Android rejects the update with a signature mismatch.
-Every build now signs with the same committed debug-only key
-(`keystore/inaya-debug.keystore`), so later updates install over it normally.
+If an older Inaya debug build was installed, uninstall it once. The 1.0.0 and
+1.0.1 CI builds were signed with a new random debug key each time, so Android
+rejects every newer Inaya build with the generic "App not installed" message
+after the install dialog. This looks like a broken APK, but it is a signature
+conflict with the old copy. Uninstall the old Inaya first (Settings → Apps →
+Inaya → Uninstall; also check PrivateSpace, App Twin and other users), then
+install the new APK. From 1.0.2 on, every build signs with the same committed
+debug-only key (`keystore/inaya-debug.keystore`), so later updates install over
+it normally. If the old copy cannot be removed, use `adb uninstall com.soriful.inaya`.
 
 Compatibility: minSdk 24 (Android 7.0 and newer), targetSdk 35 (Android 15;
 required level 34+ for Android 14). The APK is a single universal APK with no
@@ -68,10 +73,15 @@ Honor / MagicOS phones first:
    Security app) during the install. Pure Mode blocks apps that did not come
    from an app store and shows "App not installed" after its risk prompt.
 3. Allow **Install unknown apps** for the file manager or browser you install from.
-4. Uninstall any older Inaya build, then install again.
+4. Uninstall any older Inaya build (Settings → Apps → Inaya → Uninstall), then
+   install again. A build signed with a different key fails only at this last
+   step, with the plain "App not installed" message.
 5. If it still fails, connect the phone by USB and run `adb install -r app-debug.apk`.
-   The exact Android error code (for example `INSTALL_FAILED_VERIFICATION_FAILURE`)
-tells which system check blocked it.
+   The exact Android error code tells which check blocked it: for example
+   `INSTALL_FAILED_UPDATE_INCOMPATIBLE` means an old copy with another signature
+   is still installed, `INSTALL_FAILED_VERIFICATION_FAILURE` means a security
+   scanner (Play Protect or the Honor scanner) blocked it, and
+   `INSTALL_FAILED_USER_RESTRICTED` means Pure Mode or another device policy.
 
 ### Option 2 — Build locally
 
