@@ -15,16 +15,36 @@ android {
         applicationId = "com.soriful.inaya"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         vectorDrawables {
             useSupportLibrary = true
+        }
+        // No native libraries are used today. If one is added later, keep only
+        // the ABIs used by phones and tablets so the single APK installs everywhere.
+        ndk {
+            abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a"))
+        }
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            // Committed debug-only key so every CI build uses the same signature
+            // and can update an earlier debug install. It is not a secret.
+            storeFile = rootProject.file("keystore/inaya-debug.keystore")
+            storePassword = "android"
+            keyAlias = "inaya-debug"
+            keyPassword = "android"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = false

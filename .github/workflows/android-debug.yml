@@ -54,6 +54,36 @@ jobs:
       - name: Build app-debug.apk
         run: ./gradlew assembleDebug --stacktrace --no-daemon
 
+      - name: Verify debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          echo "== Signature schemes and certificates =="
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          echo "== Package info =="
+          "$BT/aapt2" dump badging "$APK" | grep -E "^(package|minSdkVersion|targetSdkVersion|native-code|application-label):" || true
+          echo "== Zip alignment =="
+          "$BT/zipalign" -c -P 16 4 "$APK"
+          echo "== testOnly check =="
+          if "$BT/aapt2" dump xmltree "$APK" --file AndroidManifest.xml | grep -i "testOnly" | grep -Ev "(0x0$|=false)"; then
+            echo "APK is marked testOnly and cannot be installed from a file manager"
+            exit 1
+          fi
+          echo "== Native ABIs =="
+          python3 - <<'PY'
+          import sys, zipfile
+          apk = "app/build/outputs/apk/debug/app-debug.apk"
+          with zipfile.ZipFile(apk) as z:
+              libs = sorted({n.split("/")[1] for n in z.namelist() if n.startswith("lib/")})
+          print("native ABIs:", libs or "none (universal pure-JVM APK)")
+          bad = [a for a in libs if a not in ("arm64-v8a", "armeabi-v7a")]
+          if bad:
+              print("unexpected ABIs:", bad)
+              sys.exit(1)
+          PY
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

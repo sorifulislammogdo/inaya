@@ -27,6 +27,8 @@ render.experimental.xml
 # Keystore files
 *.jks
 *.keystore
+# Debug-only key for reproducible debug builds (not a secret)
+!keystore/inaya-debug.keystore
 
 # Google Services (e.g. APIs or Firebase)
 google-services.json

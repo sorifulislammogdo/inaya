@@ -42,6 +42,17 @@ builds the app with JDK 17 + Android SDK and uploads `app-debug.apk`.
 3. Download the artifact **inaya-debug-apk** and unzip it.
 4. Copy `app-debug.apk` to your Android phone and install it (allow "install unknown apps" for your file manager).
 
+If an older Inaya debug build was installed, uninstall it once. Older CI runs used a
+new random debug key each time, so Android rejects the update with a signature mismatch.
+Every build now signs with the same committed debug-only key
+(`keystore/inaya-debug.keystore`), so later updates install over it normally.
+
+Compatibility: minSdk 24 (Android 7.0 and newer), targetSdk 35 (Android 15;
+required level 34+ for Android 14). The APK is a single universal APK with no
+native ABI split. If native code is added later, only `arm64-v8a` and `armeabi-v7a`
+are packaged, and the same single APK still installs on phones and tablets.
+The APK is signed with v1 + v2 + v3 schemes and is not marked `testOnly`.
+
 ### Option 2 — Build locally
 
 Requirements: JDK 17 and Android SDK Platform 35 + Build-Tools 35.
