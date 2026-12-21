@@ -15,8 +15,8 @@ android {
         applicationId = "com.soriful.inaya"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -24,6 +24,14 @@ android {
         // the ABIs used by phones and tablets so the single APK installs everywhere.
         ndk {
             abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a"))
+        }
+    }
+
+    // Always build one universal APK. No ABI splits, so no APK can be missing
+    // the native library it needs on a given phone.
+    splits {
+        abi {
+            isEnable = false
         }
     }
 
@@ -70,6 +78,12 @@ android {
     }
 
     packaging {
+        // Store native libraries compressed and let the installer extract them.
+        // This classic layout (extractNativeLibs=true) is accepted by more OEM
+        // installers than the newer uncompressed, non-extracted layout.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/DEPENDENCIES"

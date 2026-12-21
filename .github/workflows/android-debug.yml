@@ -42,6 +42,7 @@ jobs:
           fi
           yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
           "$SDKMGR" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
@@ -60,29 +61,81 @@ jobs:
           set -euo pipefail
           APK=app/build/outputs/apk/debug/app-debug.apk
           BT="$ANDROID_HOME/build-tools/35.0.0"
-          echo "== Signature schemes and certificates =="
-          "$BT/apksigner" verify --verbose --print-certs "$APK"
-          echo "== Package info =="
-          "$BT/aapt2" dump badging "$APK" | grep -E "^(package|minSdkVersion|targetSdkVersion|native-code|application-label):" || true
-          echo "== Zip alignment =="
+          test -f "$APK"
+          echo "== APK file =="
+          ls -l "$APK"
+          sha256sum "$APK"
+
+          echo "== apksigner verify =="
+          # --min-sdk-version 23 makes apksigner also check the v1 JAR signature,
+          # so v1, v2 and v3 are all verified explicitly.
+          "$BT/apksigner" verify --verbose --print-certs --min-sdk-version 23 "$APK" | tee /tmp/apksigner.txt
+          for scheme in "v1 scheme (JAR signing)" "v2 scheme (APK Signature Scheme v2)" "v3 scheme (APK Signature Scheme v3)"; do
+            if ! grep -qF "Verified using $scheme: true" /tmp/apksigner.txt; then
+              echo "Signature check failed: $scheme is not verified"
+              exit 1
+            fi
+          done
+
+          echo "== aapt2 dump badging summary =="
+          BADGING=/tmp/badging.txt
+          "$BT/aapt2" dump badging "$APK" > "$BADGING"
+          grep -E "^(package|sdkVersion|minSdkVersion|targetSdkVersion|uses-permission|native-code|launchable-activity|application-label|application-debuggable):" "$BADGING" || true
+
+          echo "== Package assertions =="
+          grep -q "^package: name='com.soriful.inaya'" "$BADGING"
+          grep -q "^package: .*versionCode='3' versionName='1.0.2'" "$BADGING"
+          grep -q "^minSdkVersion:'24'" "$BADGING"
+          grep -q "^targetSdkVersion:'35'" "$BADGING"
+          grep -q "^launchable-activity: name='com.soriful.inaya.MainActivity'" "$BADGING"
+          echo "package, version, minSdk, targetSdk and launcher activity are correct"
+
+          echo "== Zip alignment (4-byte and 16 KB page alignment for native libs) =="
+          "$BT/zipalign" -c -v 4 "$APK" | tail -n 3
           "$BT/zipalign" -c -P 16 4 "$APK"
-          echo "== testOnly check =="
-          if "$BT/aapt2" dump xmltree "$APK" --file AndroidManifest.xml | grep -i "testOnly" | grep -Ev "(0x0$|=false)"; then
+          echo "zipalign passed"
+
+          echo "== Manifest checks =="
+          MANIFEST=/tmp/manifest.xml
+          "$BT/aapt2" dump xmltree "$APK" --file AndroidManifest.xml > "$MANIFEST"
+          if grep -i "testOnly" "$MANIFEST" | grep -Ev "(0x0$|=false)"; then
             echo "APK is marked testOnly and cannot be installed from a file manager"
             exit 1
           fi
+          echo "testOnly is false"
+          if ! grep -i "extractNativeLibs" "$MANIFEST" | grep -Eq "(=true|0xffffffff)"; then
+            echo "extractNativeLibs is not true"
+            exit 1
+          fi
+          echo "extractNativeLibs is true"
+          AUTH=$(grep -i "authorities" "$MANIFEST" | sed -E 's/.*="([^"]+)".*/\1/' | sort)
+          COUNT=$(printf '%s\n' "$AUTH" | grep -c . || true)
+          DUP=$(printf '%s\n' "$AUTH" | grep . | uniq -d || true)
+          if [ -n "$DUP" ] || [ "$COUNT" -gt 1 ]; then
+            echo "Duplicate or unexpected provider authorities: $AUTH"
+            exit 1
+          fi
+          echo "provider authorities: ${AUTH:-none}"
+
           echo "== Native ABIs =="
           python3 - <<'PY'
           import sys, zipfile
           apk = "app/build/outputs/apk/debug/app-debug.apk"
           with zipfile.ZipFile(apk) as z:
               libs = sorted({n.split("/")[1] for n in z.namelist() if n.startswith("lib/")})
+              so_entries = [n for n in z.namelist() if n.endswith(".so")]
+              stored = [n for n in so_entries if z.getinfo(n).compress_type == 0]
           print("native ABIs:", libs or "none (universal pure-JVM APK)")
+          print("compressed .so entries:", len(so_entries) - len(stored), "of", len(so_entries))
           bad = [a for a in libs if a not in ("arm64-v8a", "armeabi-v7a")]
           if bad:
               print("unexpected ABIs:", bad)
               sys.exit(1)
+          if stored:
+              print("stored (uncompressed) .so entries found, expected compressed:", stored)
+              sys.exit(1)
           PY
+          echo "APK verification passed"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

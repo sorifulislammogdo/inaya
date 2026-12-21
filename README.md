@@ -6,7 +6,7 @@ and realistic voice output with automatic local TTS fallback.
 
 - **App name:** Inaya
 - **Package / applicationId:** `com.soriful.inaya`
-- **Version:** 1.0.0
+- **Version:** 1.0.2
 - **Created by:** Soriful Islam Mogdo · Mogdo Studio
 - **License:** Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE))
 
@@ -49,9 +49,29 @@ Every build now signs with the same committed debug-only key
 
 Compatibility: minSdk 24 (Android 7.0 and newer), targetSdk 35 (Android 15;
 required level 34+ for Android 14). The APK is a single universal APK with no
-native ABI split. If native code is added later, only `arm64-v8a` and `armeabi-v7a`
-are packaged, and the same single APK still installs on phones and tablets.
+native ABI split. Native libraries are stored compressed and extracted on install
+(`extractNativeLibs=true`), which older OEM installers accept. If native code is
+added later, only `arm64-v8a` and `armeabi-v7a` are packaged, and the same single
+APK still installs on phones and tablets.
 The APK is signed with v1 + v2 + v3 schemes and is not marked `testOnly`.
+CI checks every build with `apksigner verify` (v1, v2, v3), `zipalign -c`, and
+`aapt2 dump badging` before it uploads the artifact.
+
+### If the phone shows "App not installed"
+
+The phone can block a sideloaded APK even when the APK is valid. Check these on
+Honor / MagicOS phones first:
+
+1. The artifact download from GitHub is a ZIP. Unzip it and install the
+   `app-debug.apk` inside it. Do not rename the ZIP to `.apk`.
+2. Turn off **Pure Mode** (Settings → System & updates → Pure Mode, or the
+   Security app) during the install. Pure Mode blocks apps that did not come
+   from an app store and shows "App not installed" after its risk prompt.
+3. Allow **Install unknown apps** for the file manager or browser you install from.
+4. Uninstall any older Inaya build, then install again.
+5. If it still fails, connect the phone by USB and run `adb install -r app-debug.apk`.
+   The exact Android error code (for example `INSTALL_FAILED_VERIFICATION_FAILURE`)
+tells which system check blocked it.
 
 ### Option 2 — Build locally
 
