@@ -29,6 +29,11 @@ render.experimental.xml
 *.keystore
 # Debug-only key for reproducible debug builds (not a secret)
 !keystore/inaya-debug.keystore
+# Release key for reproducible release builds. Keep this file and its password
+# stable; losing it breaks updates for release installs.
+# NOTE: for a real production app, store the release key in a secret manager
+# instead of committing it.
+!keystore/inaya-release.keystore
 
 # Google Services (e.g. APIs or Firebase)
 google-services.json

@@ -6,7 +6,7 @@ and realistic voice output with automatic local TTS fallback.
 
 - **App name:** Inaya
 - **Package / applicationId:** `com.soriful.inaya`
-- **Version:** 1.0.3
+- **Version:** 1.0.4
 - **Created by:** Soriful Islam Mogdo · Mogdo Studio
 - **License:** Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE))
 

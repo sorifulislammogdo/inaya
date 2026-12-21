@@ -1,0 +1,237 @@
+name: Android Release APK
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-release-apk:
+    name: Build release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -sSL --retry 3 -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q -o /tmp/cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools"
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+          fi
+          yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Build app-release.apk
+        run: ./gradlew assembleRelease --stacktrace --no-daemon
+
+      - name: Verify release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          test -f "$APK"
+          echo "== APK file =="
+          ls -l "$APK"
+          sha256sum "$APK"
+
+          echo "== apksigner verify =="
+          "$BT/apksigner" verify --verbose --print-certs --min-sdk-version 23 "$APK" | tee /tmp/apksigner.txt
+          for scheme in "v1 scheme (JAR signing)" "v2 scheme (APK Signature Scheme v2)" "v3 scheme (APK Signature Scheme v3)"; do
+            if ! grep -qF "Verified using $scheme: true" /tmp/apksigner.txt; then
+              echo "Signature check failed: $scheme is not verified"
+              exit 1
+            fi
+          done
+          EXPECTED_CERT="9c2a225891efe4cf2cf150907f39aceebea960456ccede7a431e8f7fdb746b2e"
+          if ! grep -qF "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" /tmp/apksigner.txt; then
+            echo "Signature check failed: APK is not signed with the Inaya release key"
+            exit 1
+          fi
+          echo "v1, v2, v3 signatures verified with the Inaya release key ($EXPECTED_CERT)"
+
+          echo "== aapt2 dump badging summary =="
+          BADGING=/tmp/badging.txt
+          "$BT/aapt2" dump badging "$APK" > "$BADGING"
+          grep -E "^(package|sdkVersion|minSdkVersion|targetSdkVersion|uses-permission|native-code|launchable-activity|application-label|application-debuggable):" "$BADGING" || true
+
+          echo "== Package assertions =="
+          grep -q "^package: name='com.soriful.inaya'" "$BADGING"
+          grep -q "^package: .*versionCode='5' versionName='1.0.4'" "$BADGING"
+          grep -q "^minSdkVersion:'24'" "$BADGING"
+          grep -q "^targetSdkVersion:'35'" "$BADGING"
+          grep -q "^launchable-activity: name='com.soriful.inaya.MainActivity'" "$BADGING"
+          if grep -q "^application-debuggable" "$BADGING"; then
+            echo "Release APK must not be debuggable"
+            exit 1
+          fi
+          echo "package, version, minSdk, targetSdk and launcher activity are correct (release, not debuggable)"
+
+          echo "== Zip alignment (4-byte and 16 KB page alignment for native libs) =="
+          "$BT/zipalign" -c -v 4 "$APK" | tail -n 3
+          "$BT/zipalign" -c -P 16 4 "$APK"
+          echo "zipalign passed"
+
+          echo "== Manifest checks =="
+          MANIFEST=/tmp/manifest.xml
+          "$BT/aapt2" dump xmltree "$APK" --file AndroidManifest.xml > "$MANIFEST"
+          if grep -i "testOnly" "$MANIFEST" | grep -Ev "(0x0$|=false)"; then
+            echo "APK is marked testOnly and cannot be installed from a file manager"
+            exit 1
+          fi
+          echo "testOnly is false"
+          if ! grep -i "extractNativeLibs" "$MANIFEST" | grep -Eq "(=true|0xffffffff)"; then
+            echo "extractNativeLibs is not true"
+            exit 1
+          fi
+          echo "extractNativeLibs is true"
+          AUTH=$(grep -i "authorities" "$MANIFEST" | sed -E 's/.*="([^"]+)".*/\1/' | sort)
+          COUNT=$(printf '%s\n' "$AUTH" | grep -c . || true)
+          DUP=$(printf '%s\n' "$AUTH" | grep . | uniq -d || true)
+          if [ -n "$DUP" ] || [ "$COUNT" -gt 1 ]; then
+            echo "Duplicate or unexpected provider authorities: $AUTH"
+            exit 1
+          fi
+          echo "provider authorities: ${AUTH:-none}"
+
+          echo "== Merged manifest checks (exported, authorities, permissions, intent-filters) =="
+          python3 - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          A = "{http://schemas.android.com/apk/res/android}"
+          path = "app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml"
+          root = ET.parse(path).getroot()
+          app = root.find("application")
+          errors = []
+          def check(cond, msg):
+              if not cond:
+                  errors.append(msg)
+          check(root.get("package") == "com.soriful.inaya", "package is not com.soriful.inaya")
+          check(root.get(A + "versionCode") == "5", "versionCode is not 5")
+          check(root.get(A + "versionName") == "1.0.4", "versionName is not 1.0.4")
+          sdk = root.find("uses-sdk")
+          check(sdk is not None and sdk.get(A + "minSdkVersion") == "24", "minSdkVersion is not 24")
+          check(sdk is not None and sdk.get(A + "targetSdkVersion") == "35", "targetSdkVersion is not 35")
+          check(app is not None, "missing application element")
+          if app is not None:
+              check(app.get(A + "testOnly") in (None, "false"), "application is marked testOnly")
+              check(app.get(A + "extractNativeLibs") == "true", "extractNativeLibs is not true")
+              check(app.get(A + "debuggable") in (None, "false"), "release APK is debuggable")
+              check(app.get(A + "name") == "com.soriful.inaya.InayaApp", "wrong Application class")
+
+              acts = app.findall("activity")
+              main = next((a for a in acts if a.get(A + "name") == "com.soriful.inaya.MainActivity"), None)
+              check(main is not None, "MainActivity missing")
+              if main is not None:
+                  check(main.get(A + "exported") == "true", "MainActivity is not exported")
+                  actions = {x.get(A + "name") for f in main.findall("intent-filter") for x in f.findall("action")}
+                  cats = {x.get(A + "name") for f in main.findall("intent-filter") for x in f.findall("category")}
+                  check("android.intent.action.MAIN" in actions, "MainActivity has no MAIN action")
+                  check("android.intent.category.LAUNCHER" in cats, "MainActivity has no LAUNCHER category")
+              for a in acts:
+                  name = a.get(A + "name")
+                  if name != "com.soriful.inaya.MainActivity":
+                      check(a.get(A + "exported") in (None, "false"), "unexpected exported activity: " + str(name))
+
+              providers = app.findall("provider")
+              auths = [p.get(A + "authorities") for p in providers]
+              check(len(auths) == len(set(auths)), "duplicate provider authorities: %s" % auths)
+              check(auths == ["com.soriful.inaya.androidx-startup"], "unexpected provider authorities: %s" % auths)
+              for p in providers:
+                  check(p.get(A + "exported") in (None, "false"), "provider is exported: " + str(p.get(A + "name")))
+
+              for s in app.findall("service"):
+                  check(s.get(A + "exported") in (None, "false"), "unexpected exported service: " + str(s.get(A + "name")))
+
+              for r in app.findall("receiver"):
+                  if r.get(A + "exported") == "true":
+                      check(r.get(A + "permission") == "android.permission.DUMP", "exported receiver without DUMP permission: " + str(r.get(A + "name")))
+
+          declared = {p.get(A + "name"): p.get(A + "protectionLevel") for p in root.findall("permission")}
+          check(set(declared) == {"com.soriful.inaya.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}, "unexpected declared permissions: %s" % sorted(declared))
+          check(all(v in (None, "signature", "0x2") for v in declared.values()), "declared permission is not signature-level")
+          requested = {u.get(A + "name") for u in root.findall("uses-permission")}
+          allowed = {
+              "android.permission.INTERNET",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+              "com.soriful.inaya.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+          }
+          check(requested == allowed, "unexpected uses-permission set: %s" % sorted(requested))
+
+          if errors:
+              for e in errors:
+                  print("Manifest check failed:", e)
+              sys.exit(1)
+          print("manifest OK: release build, testOnly=false, extractNativeLibs=true, launcher exported, provider/service not exported, only DUMP receiver exported, permissions unchanged")
+          PY
+
+          echo "== Native ABIs and ZIP integrity =="
+          python3 - <<'PY'
+          import sys, zipfile
+          apk = "app/build/outputs/apk/release/app-release.apk"
+          with zipfile.ZipFile(apk) as z:
+              bad_entry = z.testzip()
+              if bad_entry:
+                  print("corrupt ZIP entry:", bad_entry)
+                  sys.exit(1)
+              libs = sorted({n.split("/")[1] for n in z.namelist() if n.startswith("lib/")})
+              so_entries = [n for n in z.namelist() if n.endswith(".so")]
+              stored = [n for n in so_entries if z.getinfo(n).compress_type == 0]
+              arsc = z.getinfo("resources.arsc")
+              if arsc.compress_type != 0:
+                  print("resources.arsc is compressed; targetSdk 30+ requires it stored")
+                  sys.exit(1)
+              if z.getinfo("AndroidManifest.xml") is None or not any(n.startswith("classes") and n.endswith(".dex") for n in z.namelist()):
+                  print("missing AndroidManifest.xml or dex")
+                  sys.exit(1)
+          print("ZIP integrity OK; resources.arsc stored")
+          print("native ABIs:", libs or "none (universal pure-JVM APK)")
+          print("compressed .so entries:", len(so_entries) - len(stored), "of", len(so_entries))
+          bad = [a for a in libs if a not in ("arm64-v8a", "armeabi-v7a")]
+          if bad:
+              print("unexpected ABIs:", bad)
+              sys.exit(1)
+          if stored:
+              print("stored (uncompressed) .so entries found, expected compressed:", stored)
+              sys.exit(1)
+          PY
+          echo "APK verification passed"
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: inaya-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30

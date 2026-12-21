@@ -92,7 +92,7 @@ jobs:
 
           echo "== Package assertions =="
           grep -q "^package: name='com.soriful.inaya'" "$BADGING"
-          grep -q "^package: .*versionCode='4' versionName='1.0.3'" "$BADGING"
+          grep -q "^package: .*versionCode='5' versionName='1.0.4'" "$BADGING"
           grep -q "^minSdkVersion:'24'" "$BADGING"
           grep -q "^targetSdkVersion:'35'" "$BADGING"
           grep -q "^launchable-activity: name='com.soriful.inaya.MainActivity'" "$BADGING"
@@ -138,8 +138,8 @@ jobs:
               if not cond:
                   errors.append(msg)
           check(root.get("package") == "com.soriful.inaya", "package is not com.soriful.inaya")
-          check(root.get(A + "versionCode") == "4", "versionCode is not 4")
-          check(root.get(A + "versionName") == "1.0.3", "versionName is not 1.0.3")
+          check(root.get(A + "versionCode") == "5", "versionCode is not 5")
+          check(root.get(A + "versionName") == "1.0.4", "versionName is not 1.0.4")
           sdk = root.find("uses-sdk")
           check(sdk is not None and sdk.get(A + "minSdkVersion") == "24", "minSdkVersion is not 24")
           check(sdk is not None and sdk.get(A + "targetSdkVersion") == "35", "targetSdkVersion is not 35")

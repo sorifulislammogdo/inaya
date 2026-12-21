@@ -15,8 +15,8 @@ android {
         applicationId = "com.soriful.inaya"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -47,6 +47,19 @@ android {
             enableV2Signing = true
             enableV3Signing = true
         }
+        create("release") {
+            // Committed release key so CI can produce a reproducible, non-debug
+            // signed APK that supports future updates. Keep this keystore and
+            // its password stable; losing it breaks updates for release installs.
+            // NOTE: for a real production app, move this key to a secret store.
+            storeFile = rootProject.file("keystore/inaya-release.keystore")
+            storePassword = "android"
+            keyAlias = "inaya-release"
+            keyPassword = "android"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
     }
 
     buildTypes {
@@ -56,6 +69,7 @@ android {
         }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
