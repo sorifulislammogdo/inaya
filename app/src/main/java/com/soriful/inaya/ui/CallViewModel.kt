@@ -6,7 +6,10 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.soriful.inaya.InayaApp
+import com.soriful.inaya.automation.AutomationLog
 import com.soriful.inaya.data.db.MessageEntity
+import com.soriful.inaya.debug.FailureTimeline
+import com.soriful.inaya.power.ThermalGovernor
 import com.soriful.inaya.data.ReplyParser
 import com.soriful.inaya.llm.LlmException
 import com.soriful.inaya.llm.PromptBuilder
@@ -63,7 +66,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         val banner: String? = null,
         val lastUserText: String? = null,
         val retryable: Boolean = false,
-        val lastLanguage: String = if (java.util.Locale.getDefault().language == "bn") "bn" else "en"
+        val lastLanguage: String = if (java.util.Locale.getDefault().language == "bn") "bn" else "en",
+        val mood: String = "idle"
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -90,6 +94,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     private var lastProactiveActivity = SystemClock.elapsedRealtime()
     private var observedProactiveEnabled = settingsRepo.value.proactiveEnabled
     private var observedProactiveIdle = settingsRepo.value.proactiveIdleSeconds
+    private var avatarMood = "idle"
+    private var warningMoodUntil = 0L
 
     init {
         tts.listener = object : TtsManager.Listener {
@@ -103,7 +109,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 refreshStatus()
             }
         }
-        tts.onQuotaExhausted = { showBanner("ElevenLabs quota reached; using local voice.") }
+        tts.onQuotaExhausted = { showWarningBanner("ElevenLabs quota reached; using local voice.") }
         viewModelScope.launch {
             chatRepo.messages.collect { list -> _state.update { it.copy(messages = list) } }
         }
@@ -111,8 +117,11 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             memoryRepo.memoryCount.collect { count -> _state.update { it.copy(memoryCount = count) } }
         }
         viewModelScope.launch {
+            ThermalGovernor.state.collect { applyAvatarConfig() }
+        }
+        viewModelScope.launch {
             settingsRepo.settings.collect { s ->
-                avatar.setConfig(s.animationIntensity, s.lipSyncSensitivity, s.idleSway, s.lowMotion)
+                applyAvatarConfig()
                 _state.update { it.copy(muted = s.muted) }
                 if (s.proactiveEnabled != observedProactiveEnabled || s.proactiveIdleSeconds != observedProactiveIdle) {
                     observedProactiveEnabled = s.proactiveEnabled
@@ -138,6 +147,51 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         lastProactiveActivity = SystemClock.elapsedRealtime()
     }
 
+    /** Applies avatar motion settings plus the thermal governor FPS cap. */
+    private fun applyAvatarConfig() {
+        val s = settingsRepo.value
+        avatar.setConfig(
+            intensity = s.animationIntensity,
+            lipSyncSensitivity = s.lipSyncSensitivity,
+            idleSway = s.idleSway,
+            lowMotion = s.lowMotion,
+            targetFps = ThermalGovernor.state.value.avatarFps
+        )
+    }
+
+    private fun setAvatarMood(mood: String) {
+        if (avatarMood == mood) return
+        avatarMood = mood
+        avatar.setMood(mood)
+        _state.update { it.copy(mood = mood) }
+    }
+
+    /** thinking while replying/transcribing, confirm when retry waits for a tap, warning on failures. */
+    private fun refreshAvatarMood() {
+        val st = _state.value
+        val mood = when {
+            st.thinking || st.transcribing -> "thinking"
+            st.retryable -> "confirm"
+            warningMoodUntil > SystemClock.elapsedRealtime() -> "warning"
+            else -> "idle"
+        }
+        setAvatarMood(mood)
+    }
+
+    /** Stops active speech at once, e.g. when the user starts speaking (barge-in). */
+    fun bargeIn() {
+        val wasActive = avatarSpeaking || ttsJob?.isActive == true
+        ttsJob?.cancel()
+        ttsJob = null
+        tts.stop()
+        avatarSpeaking = false
+        avatar.setSpeaking(false)
+        if (wasActive) {
+            runCatching { AutomationLog.log(getApplication(), "Barge-in: active speech stopped") }
+            refreshStatus()
+        }
+    }
+
     /** Active context profile from the detected foreground app (safe default when unknown). */
     private fun currentContextProfile(): ContextProfile =
         container.appProfiles.resolve(ForegroundAppTracker.foregroundPackage.value)
@@ -153,6 +207,11 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 if (!s.proactiveEnabled) break
                 if (currentContextProfile().proactiveSuppressed) {
                     // Media / chat profile: keep check-ins quiet.
+                    lastProactiveActivity = SystemClock.elapsedRealtime()
+                    continue
+                }
+                if (ThermalGovernor.state.value.throttled) {
+                    // Thermal governor: pause background check-ins.
                     lastProactiveActivity = SystemClock.elapsedRealtime()
                     continue
                 }
@@ -176,6 +235,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     private fun maybeOpenGreeting() {
         val s = settingsRepo.value
         if (!s.proactiveEnabled) return
+        if (ThermalGovernor.state.value.throttled) return
         if (currentContextProfile().proactiveSuppressed) return
         val st = _state.value
         if (st.thinking || st.recording || st.transcribing || st.listening || proactiveBusy) return
@@ -201,6 +261,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         if (st.thinking || st.recording || st.transcribing || st.listening) return
         val s = settingsRepo.value
         if (!s.proactiveEnabled) return
+        if (ThermalGovernor.state.value.throttled) return
         if (currentContextProfile().proactiveSuppressed) return
         if (proactiveCount >= MAX_PROACTIVE_PER_SESSION) return
         val now = SystemClock.elapsedRealtime()
@@ -219,6 +280,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 // Re-check guards: the user may have started recording or sent a message while we generated.
                 val cur = _state.value
                 if (cur.thinking || cur.recording || cur.transcribing || cur.listening) return@launch
+                if (ThermalGovernor.state.value.throttled) return@launch
                 val lastAssistant = cur.messages.asReversed().firstOrNull { it.role == "assistant" }?.content?.trim()
                 val duplicate = proactiveShown.any { it.equals(display, ignoreCase = true) } ||
                     (!lastAssistant.isNullOrBlank() && lastAssistant.equals(display, ignoreCase = true))
@@ -347,6 +409,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 }
             )
         }
+        refreshAvatarMood()
     }
 
     fun showBanner(message: String) {
@@ -355,7 +418,15 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         bannerJob = viewModelScope.launch {
             delay(4500)
             _state.update { it.copy(banner = null) }
+            refreshAvatarMood()
         }
+    }
+
+    /** Shows a warning banner and puts the avatar in the warning mood for a few seconds. */
+    fun showWarningBanner(message: String) {
+        warningMoodUntil = SystemClock.elapsedRealtime() + 4500L
+        showBanner(message)
+        refreshAvatarMood()
     }
 
     fun clearBanner() {
@@ -379,6 +450,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setListening(listening: Boolean) {
+        if (listening) bargeIn()
         avatar.setListening(listening)
         _state.update { it.copy(listening = listening) }
         refreshStatus()
@@ -405,6 +477,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     fun startRecording(): Boolean {
         if (_state.value.recording || _state.value.transcribing) return false
         noteUserActivity()
+        // Barge-in: stop any reply that is still playing as soon as the user starts recording.
+        bargeIn()
         return try {
             val file = java.io.File(getApplication<Application>().cacheDir, "stt_${System.currentTimeMillis()}.m4a")
             recordingFile = file
@@ -495,7 +569,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(transcribing = false, listening = false) }
                 refreshStatus()
                 if (transcript.isNullOrBlank()) {
-                    showBanner("Groq STT failed. Falling back to device speech recognition.")
+                    FailureTimeline.recordVoiceFailure("Groq STT returned no text; falling back to device speech recognition")
+                    showWarningBanner("Groq STT failed. Falling back to device speech recognition.")
                     onGoogleSttFallback?.invoke()
                 } else {
                     sendMessage(transcript)
@@ -556,11 +631,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         }
         val language = if (text.any { it.code in 0x0980..0x09FF }) "bn" else "en"
         noteUserActivity()
-        // Stop any reply that is still being spoken.
-        ttsJob?.cancel()
-        tts.stop()
-        avatarSpeaking = false
-        avatar.setSpeaking(false)
+        // Stop any reply that is still being spoken (barge-in).
+        bargeIn()
 
         _state.update { it.copy(thinking = true, banner = null, listening = false, emotion = "thinking", lastUserText = text, retryable = false, lastLanguage = language) }
         avatar.setListening(false)

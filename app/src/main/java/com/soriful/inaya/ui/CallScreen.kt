@@ -135,7 +135,7 @@ fun CallRoute(
             speechLauncher.launch(intent)
         } catch (e: Exception) {
             vm.setListening(false)
-            vm.showBanner("Could not start voice input on this device.")
+            vm.showWarningBanner("Could not start voice input on this device.")
         }
     }
 
@@ -144,7 +144,7 @@ fun CallRoute(
     fun startGroqRecording() {
         val ok = vm.startRecording()
         if (!ok) {
-            vm.showBanner("Could not start recording. Falling back to device speech recognition.")
+            vm.showWarningBanner("Could not start recording. Falling back to device speech recognition.")
             launchGoogleSpeech()
         }
     }

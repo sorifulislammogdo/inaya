@@ -282,6 +282,32 @@ No key yet? Inaya still runs, and the chat shows a clear message asking you to a
   `credential`) at any depth. No config content or URL is logged; status reports show counts,
   version and fetch time only. API keys stay only in `EncryptedSharedPreferences`.
 
+### 5g. Barge-in, avatar moods, failure timeline & thermal governor
+
+- **Voice barge-in:** when you start recording (or start device speech input), any active TTS reply
+  stops at once: the speech coroutine is cancelled, playback stops, the avatar speaking state is
+  cleared, and the status returns to listening. A barge-in line is added to the Automation log
+  only when speech was actually active.
+- **Avatar moods:** the rig has four mood postures: `idle`, `thinking`, `warning` and `confirm`.
+  CallViewModel maps them to app state: thinking while a reply is generated or transcribed,
+  confirm while a failed reply waits for Retry, warning during failure banners (quota, STT or
+  voice fallback), idle otherwise. Moods only adjust posture, head, gaze, brows and mirrored
+  arm/hand offsets. Mouth opening stays strictly playback-driven (lip-sync), and both arms and
+  hands keep symmetric mirrored motion.
+- **Action & API Failure Timeline:** a rolling list of the last 40 failures, shown in the
+  Automation screen. Each entry stores the time, kind, title, detail, the foreground package and
+  a short screen-text snapshot at that moment. API entries include provider, model and only a
+  masked key hint (`••••last4`) for 429, timeout, auth, network and server errors. Action entries
+  mark selector misses (text not found, no tappable area, no focused field, app not found) and
+  step timeouts. Voice fallbacks and capture errors are also recorded. Entries persist on device;
+  Clear timeline removes them.
+- **Thermal governor:** a background watcher in `power/ThermalGovernor.kt` reads battery level,
+  charging state, battery temperature and Android thermal status. On low battery (15% or less and
+  not charging) or high heat (40°C or more, or thermal status moderate or worse) it throttles:
+  avatar FPS drops from 34 to 16, background proactive check-ins pause, and screen capture gets a
+  5 s cooldown with JPEG quality 55 instead of 72. The Automation screen shows live battery,
+  temperature, thermal status and what is throttled.
+
 ### 5c. Screen awareness, actions and scheduled tasks (opt-in)
 
 Open **Settings → Automation** to reach the Automation screen and the Permission &

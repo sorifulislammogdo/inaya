@@ -71,10 +71,12 @@ import com.soriful.inaya.automation.AutomationLog
 import com.soriful.inaya.automation.KillSwitch
 import com.soriful.inaya.InayaApp
 import com.soriful.inaya.automation.TaskPlanner
+import com.soriful.inaya.debug.FailureTimeline
 import com.soriful.inaya.notifications.ClipboardWatcher
 import com.soriful.inaya.notifications.NotificationIntel
 import com.soriful.inaya.notifications.QuickAction
 import com.soriful.inaya.notifications.QuickActions
+import com.soriful.inaya.power.ThermalGovernor
 import com.soriful.inaya.screen.ScreenCaptureService
 import com.soriful.inaya.screen.ScreenCaptureState
 import com.soriful.inaya.tasks.ScheduledTask
@@ -104,6 +106,8 @@ fun AutomationRoute(
     val intelSources by NotificationIntel.sources.collectAsState()
     val intelLatest by NotificationIntel.latest.collectAsState()
     val intelStatus by NotificationIntel.status.collectAsState()
+    val failures by FailureTimeline.entries.collectAsState()
+    val governor by ThermalGovernor.state.collectAsState()
 
     var killEngaged by remember { mutableStateOf(KillSwitch.isEngaged(context)) }
     var dryRun by remember { mutableStateOf(AccessibilityActionEngine.dryRunEnabled(context)) }
@@ -127,6 +131,7 @@ fun AutomationRoute(
         tasks = TaskRepository.load(context)
         lastCapture = ScreenCaptureService.lastCaptureSummary(context)
         NotificationIntel.sync(context)
+        ThermalGovernor.refresh()
         listenerOn = NotificationIntel.isListenerEnabled(context)
         refreshTick++
     }
@@ -584,6 +589,51 @@ fun AutomationRoute(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
                 ) { Text("Add scheduled task") }
+            }
+
+            CardBox(
+                "Thermal governor",
+                "Watches battery level, charging, battery temperature and Android thermal status. On low battery (15% or less, not charging) or high heat (40°C or more, or thermal status moderate or worse), Inaya lowers avatar FPS, pauses background check-ins and slows screen capture."
+            ) {
+                Text(
+                    text = "Status: ${governor.statusLabel}",
+                    color = if (governor.throttled) InayaPeachSoft else InayaSage,
+                    fontWeight = FontWeight.Medium
+                )
+                val batteryLabel = if (governor.batteryPercent >= 0) "${governor.batteryPercent}%" else "unknown"
+                val tempLabel = if (governor.temperatureC > 0f) String.format(java.util.Locale.US, "%.1f°C", governor.temperatureC) else "unknown"
+                Text(
+                    text = "Battery: $batteryLabel · ${if (governor.charging) "charging" else "not charging"} · Temp: $tempLabel · Thermal: ${governor.thermalLabel}",
+                    color = InayaOnSurfaceDim,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "Avatar FPS: ${governor.avatarFps} · Background check-ins: ${if (governor.checkInsAllowed) "on" else "paused"} · Capture cooldown: ${governor.captureCooldownMs / 1000}s",
+                    color = InayaOnSurfaceDim,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            CardBox(
+                "Action & API Failure Timeline",
+                "Last failures with the screen state at that moment: selector misses, action errors, and API 429, timeout, auth or network errors with provider, model and masked key hint."
+            ) {
+                if (failures.isEmpty()) {
+                    Text("No failures recorded yet.", color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    failures.takeLast(8).asReversed().forEach { entry ->
+                        Text(
+                            text = entry.summary(),
+                            color = InayaOnSurfaceDim,
+                            style = MaterialTheme.typography.bodySmall,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
+                TextButton(onClick = {
+                    FailureTimeline.clear()
+                    AutomationLog.log(context, "Failure timeline cleared")
+                }) { Text("Clear timeline", fontSize = 12.sp) }
             }
 
             CardBox("Status log", "Recent automation, capture and task status lines.") {

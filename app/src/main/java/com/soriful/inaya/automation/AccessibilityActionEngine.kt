@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import com.soriful.inaya.accessibility.InayaAccessibilityService
+import com.soriful.inaya.debug.FailureTimeline
 import com.soriful.inaya.screen.ScreenCaptureService
 import com.soriful.inaya.screen.ScreenCaptureState
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -150,6 +151,9 @@ object AccessibilityActionEngine {
             }
             val finalResult = result ?: StepResult(false, "Step did not run (${parsed.first})")
             AutomationLog.log(context, (if (finalResult.ok) "OK: " else "Blocked: ") + finalResult.message)
+            if (!finalResult.ok) {
+                FailureTimeline.recordActionFailure("${parsed.first}: ${parsed.second.take(60)}", finalResult.message)
+            }
             out.add(finalResult)
         }
         return out

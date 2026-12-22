@@ -9,6 +9,7 @@ import com.soriful.inaya.data.LlmProvider
 import com.soriful.inaya.data.LlmReply
 import com.soriful.inaya.data.ReplyParser
 import com.soriful.inaya.data.SettingsRepository
+import com.soriful.inaya.debug.FailureTimeline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -149,7 +150,9 @@ class LlmEngine(
                 val h = health.computeIfAbsent(c.key) { Health() }
                 h.failures += 1
                 h.cooldownUntil = SystemClock.elapsedRealtime() + 30_000L
-                attempts.add(Attempt(c.provider.label, c.model, false, latency, describe(e)))
+                val reason = describe(e)
+                FailureTimeline.recordApiFailure(c.provider.label, c.model, c.apiKey, reason, (e as? HttpFailure)?.code)
+                attempts.add(Attempt(c.provider.label, c.model, false, latency, reason))
             }
         }
         val message = if (picked != null) {
@@ -205,7 +208,9 @@ class LlmEngine(
                     code != null && code in 400..499 -> 120_000L
                     else -> 20_000L
                 }
-                errors.add("${c.provider.label} (${c.model}): ${describe(e)}")
+                val reason = describe(e)
+                FailureTimeline.recordApiFailure(c.provider.label, c.model, c.apiKey, reason, code)
+                errors.add("${c.provider.label} (${c.model}): $reason")
             }
         }
         throw LlmException("Inaya could not reach any AI provider.\n" + errors.joinToString("\n"))

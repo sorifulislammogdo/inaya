@@ -29,6 +29,8 @@ import com.soriful.inaya.accessibility.InayaAccessibilityService
 import com.soriful.inaya.automation.AutomationLog
 import com.soriful.inaya.automation.AutomationNotifications
 import com.soriful.inaya.automation.AutomationPrefs
+import com.soriful.inaya.debug.FailureTimeline
+import com.soriful.inaya.power.ThermalGovernor
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import java.text.SimpleDateFormat
@@ -53,6 +55,7 @@ class ScreenCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var overlayView: TextView? = null
+    private var lastCaptureAt = 0L
     private var width = 720
     private var height = 1280
 
@@ -162,6 +165,14 @@ class ScreenCaptureService : Service() {
             AutomationLog.log(this, "Capture failed: screen capture is not active")
             return
         }
+        val governor = ThermalGovernor.state.value
+        val requestedAt = System.currentTimeMillis()
+        if (governor.throttled && lastCaptureAt > 0L && requestedAt - lastCaptureAt < governor.captureCooldownMs) {
+            val msg = "Capture throttled by thermal governor (cooldown ${governor.captureCooldownMs / 1000}s)"
+            AutomationLog.log(this, msg)
+            return
+        }
+        lastCaptureAt = requestedAt
         val image = runCatching { reader.acquireLatestImage() }.getOrNull()
         if (image == null) {
             AutomationLog.log(this, "Capture failed: no frame ready yet. Try again.")
@@ -178,7 +189,8 @@ class ScreenCaptureService : Service() {
             val cropped = Bitmap.createBitmap(raw, 0, 0, width, height)
             val dir = File(cacheDir, "screen_captures").apply { mkdirs() }
             val file = File(dir, "capture_${System.currentTimeMillis()}.jpg")
-            file.outputStream().use { out -> cropped.compress(Bitmap.CompressFormat.JPEG, 72, out) }
+            val jpegQuality = if (governor.throttled) 55 else 72
+            file.outputStream().use { out -> cropped.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out) }
             raw.recycle()
             cropped.recycle()
             val screenText = InayaAccessibilityService.instance?.readScreenText().orEmpty()
@@ -197,6 +209,7 @@ class ScreenCaptureService : Service() {
             )
         } catch (t: Throwable) {
             AutomationLog.log(this, "Capture failed: ${t.message ?: t.javaClass.simpleName}")
+            FailureTimeline.record("Capture", "Capture failed", t.message ?: t.javaClass.simpleName)
         } finally {
             runCatching { image.close() }
         }

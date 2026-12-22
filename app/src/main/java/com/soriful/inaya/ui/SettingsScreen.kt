@@ -1122,6 +1122,10 @@ private fun AboutTab(
             "• Optional remote JSON config for model lists, prompt profiles and quota thresholds (no secrets allowed)\n" +
             "• Scheduled tasks with target app launch and clear locked/blocked status logs\n" +
             "• Permission & OEM readiness screen\n" +
+            "• Voice barge-in: active speech stops at once when you start recording or speaking\n" +
+            "• Avatar moods: idle, thinking, warning and confirm posture mapped to app state without changing lip-sync or dual-hand symmetry\n" +
+            "• Action & API Failure Timeline: last screen state, selector misses and 429/timeout errors with provider, model and masked key hint\n" +
+            "• Thermal governor: lowers avatar FPS, pauses background check-ins and slows screen capture on low battery or high heat\n" +
             "• Encrypted on-device API key storage (EncryptedSharedPreferences)",
             color = InayaOnSurfaceDim,
             style = MaterialTheme.typography.bodySmall
