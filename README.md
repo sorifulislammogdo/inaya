@@ -190,6 +190,20 @@ No key yet? Inaya still runs, and the chat shows a clear message asking you to a
   default locale. Chat is never interrupted.
 - The mute button on the call screen stops playback and suppresses speech.
 
+### 5b. Proactive conversation
+
+- **App-open greeting:** when Inaya opens and the 4-hour cross-launch cooldown has passed,
+  Inaya sends a short greeting or check-in without waiting for user input.
+- **Idle follow-up:** after a quiet pause (off / 45s / 2m / 5m in Settings → Voice),
+  Inaya generates a short, varied follow-up from recent chat history. Generated lines
+  avoid repeats of earlier proactive lines.
+- **Guardrails:** max 4 proactive messages per app session, 30s minimum gap, and never
+  during recording, transcription, listening, thinking or while a reply is speaking.
+  If muted, proactive lines are text-only. If the ElevenLabs quota is low, ElevenLabs
+  is skipped (local TTS fallback only) so proactive speech never drains the quota reserve.
+- **Settings:** Settings → Voice → Proactive conversation has an on/off switch and
+  delay chips (Off / 45s / 2m / 5m).
+
 ### 6. Voice input
 
 - The mic button requests `RECORD_AUDIO`.

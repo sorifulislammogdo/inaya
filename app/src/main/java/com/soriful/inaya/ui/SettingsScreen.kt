@@ -551,6 +551,46 @@ private fun VoiceTab(
             onChange = vm::setLocalTtsFallback
         )
     }
+
+    SectionCard(
+        "Proactive conversation",
+        "Inaya can greet you when the app opens and ask a short follow-up after a quiet pause. Limited to 4 messages per app session with a 30s cooldown and a 4-hour app-open greeting cooldown."
+    ) {
+        SwitchRow(
+            title = "Proactive speech",
+            subtitle = if (settings.proactiveEnabled) "On" else "Off",
+            checked = settings.proactiveEnabled,
+            onChange = vm::setProactiveEnabled
+        )
+        Text(
+            text = "Idle follow-up delay",
+            color = InayaOnSurface,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = !settings.proactiveEnabled,
+                onClick = { vm.setProactiveEnabled(false) },
+                label = { Text("Off") }
+            )
+            listOf(45 to "45s", 120 to "2m", 300 to "5m").forEach { (seconds, label) ->
+                FilterChip(
+                    selected = settings.proactiveEnabled && settings.proactiveIdleSeconds == seconds,
+                    onClick = {
+                        vm.setProactiveIdleSeconds(seconds)
+                        vm.setProactiveEnabled(true)
+                    },
+                    label = { Text(label) }
+                )
+            }
+        }
+        Text(
+            text = "Proactive messages never interrupt recording, transcription or a reply. When muted or when the ElevenLabs quota is low, they stay text-only or use local TTS.",
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -699,6 +739,15 @@ private fun AboutTab(
         CapabilityRow("Text-to-speech (TTS)", ttsCapability)
         HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
         CapabilityRow(
+            "Proactive conversation",
+            if (settings.proactiveEnabled) {
+                "On · app-open greeting + idle follow-up after ${proactiveIntervalLabel(settings.proactiveIdleSeconds)} · cap 4 per session, 30s cooldown"
+            } else {
+                "Off"
+            }
+        )
+        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+        CapabilityRow(
             "Voice messages",
             "Record, pause/resume, then tap Send to transcribe and send. Cancel discards the recording. No auto-stop on silence."
         )
@@ -706,6 +755,7 @@ private fun AboutTab(
 
     SectionCard("Features in this build", null) {
         Text(
+            "• Proactive conversation: app-open greeting and idle follow-ups with session cap, cooldown, mute and quota guards\n" +
             "• Push-to-record voice messages with timer, pause/resume, Send and Cancel\n" +
             "• Groq Whisper STT with multi-key rotation; Google device recognizer fallback\n" +
             "• Multi-provider chat routing: Gemini, OpenRouter, Groq, with multi-key and multi-model failover\n" +
@@ -766,6 +816,13 @@ private fun keyCount(
         LlmProvider.GROQ -> keys.groq.isNotBlank()
     }
     return maxOf(poolCount, if (legacyPresent) 1 else 0)
+}
+
+private fun proactiveIntervalLabel(seconds: Int): String = when (seconds) {
+    45 -> "45s"
+    120 -> "2m"
+    300 -> "5m"
+    else -> "${seconds}s"
 }
 
 private fun buildLlmCapabilitySummary(

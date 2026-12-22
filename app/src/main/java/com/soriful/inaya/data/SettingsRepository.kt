@@ -164,7 +164,9 @@ class SettingsRepository(context: Context) {
             animationIntensity = prefs.getFloat("anim_intensity", d.animationIntensity),
             lipSyncSensitivity = prefs.getFloat("lip_sensitivity", d.lipSyncSensitivity),
             idleSway = prefs.getBoolean("idle_sway", d.idleSway),
-            muted = prefs.getBoolean("muted", d.muted)
+            muted = prefs.getBoolean("muted", d.muted),
+            proactiveEnabled = prefs.getBoolean("proactive_enabled", d.proactiveEnabled),
+            proactiveIdleSeconds = prefs.getInt("proactive_idle_seconds", d.proactiveIdleSeconds)
         )
     }
 
@@ -199,6 +201,16 @@ class SettingsRepository(context: Context) {
     fun setLipSyncSensitivity(value: Float) { val v = value.coerceIn(0.3f, 2.2f); prefs.edit().putFloat("lip_sensitivity", v).apply(); mutate { it.copy(lipSyncSensitivity = v) } }
     fun setIdleSway(enabled: Boolean) { prefs.edit().putBoolean("idle_sway", enabled).apply(); mutate { it.copy(idleSway = enabled) } }
     fun setMuted(muted: Boolean) { prefs.edit().putBoolean("muted", muted).apply(); mutate { it.copy(muted = muted) } }
+    fun setProactiveEnabled(enabled: Boolean) { prefs.edit().putBoolean("proactive_enabled", enabled).apply(); mutate { it.copy(proactiveEnabled = enabled) } }
+    fun setProactiveIdleSeconds(seconds: Int) {
+        val v = seconds.coerceIn(15, 900)
+        prefs.edit().putInt("proactive_idle_seconds", v).apply()
+        mutate { it.copy(proactiveIdleSeconds = v) }
+    }
+
+    /** Last time the app-open greeting was shown, for the cross-launch cooldown. */
+    fun lastProactiveGreetingAt(): Long = prefs.getLong("proactive_greeting_at", 0L)
+    fun setLastProactiveGreetingAt(at: Long) { prefs.edit().putLong("proactive_greeting_at", at).apply() }
 
     companion object {
         private const val PREFS = "inaya_prefs"

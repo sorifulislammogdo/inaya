@@ -4,6 +4,22 @@
 
 Focused update on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). No new providers or major features were added. All earlier PR #2 fixes stay in place.
 
+## Follow-up build: proactive / self-initiated conversation
+
+Single-feature step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier PR #2 fixes and the push-to-record flow stay in place. The full avatar rig was not changed.
+
+- **App-open greeting:** after a 1.5s settle delay, Inaya checks a 4-hour cross-launch cooldown and sends a short greeting/check-in without waiting for user input. The timestamp is stored in `inaya_prefs`.
+- **Idle follow-up prompts:** a 1s timer checks inactivity. After the configured idle window (off / 45s / 2m / 5m; default 2m), Inaya asks one short follow-up or context-aware question from recent chat history and memories. Generated lines are checked against the recent proactive lines and the last assistant line so it does not repeat.
+- **Generation:** uses the existing LLM engine with a new `PromptBuilder.proactiveSystem` instruction block (emotion tag, 1-2 short sentences, avoid list, reply language). When no LLM key exists or the call fails, a rotating local template list is used (English or Bangla based on the last language).
+- **Guardrails:** max 4 proactive messages per app session; 30s minimum gap between proactive messages; never runs while recording, transcribing, listening, thinking, speaking, or while the generator is busy; user typing, recording, sending or cancelling resets the idle countdown; a guard is re-checked after generation before posting.
+- **Voice and quota:** muted -> text-only. If ElevenLabs remaining quota is not above `message length + 400` reserve, ElevenLabs is skipped (`TtsManager.speak(..., allowElevenLabs = false)`); local TTS fallback still applies when enabled, otherwise the message stays text-only. Proactive speech never drains the ElevenLabs quota reserve.
+- **Settings:** Settings -> Voice -> Proactive conversation card with an on/off switch and delay chips (Off / 45s / 2m / 5m). About -> Active capabilities and Features in this build show the proactive state.
+- **Files changed:** `data/Models.kt` (new settings fields), `data/SettingsRepository.kt` (persist toggle, interval, greeting timestamp), `llm/PromptBuilder.kt` (proactive prompts), `voice/TtsManager.kt` (`allowElevenLabs` flag), `ui/CallViewModel.kt` (proactive scheduler, guards, generation, speech, cap/cooldown), `ui/CallScreen.kt` (typing resets idle timer), `ui/SettingsViewModel.kt` (setters), `ui/SettingsScreen.kt` (proactive controls, About sync), `README.md`.
+- **Build status:** `assembleDebug` PASS, `assembleRelease` PASS.
+- **Release APK:** 12,525,223 bytes = 12.53 MB = 11.94 MiB (11,887 bytes larger than the previous audit build). versionCode 5, versionName 1.0.4. Signing v2/v3 true, same cert SHA-256.
+- **ABIs/assets unchanged:** `lib/arm64-v8a/libandroidx.graphics.path.so` (10,096), `lib/armeabi-v7a/libandroidx.graphics.path.so` (7,252); 4 assets (`inaya_avatar.svg` 11,673, `rig.html` 19,207, `baseline.prof` 7,680, `baseline.profm` 377); 176 ZIP entries, 45,706,045 bytes uncompressed. `classes*.dex`: 32,447,444 / 9,426,540 / 3,070,948.
+- **Runtime status:** not installed or tested on a phone/emulator (none available here). Phone check needed for app-open greeting timing, idle follow-up after 45s/2m/5m, mute text-only mode, low-quota skip, and the recording/reply guards.
+
 ### 1. Push-to-Record voice messages
 
 - Tapping the mic with a Groq key starts a recording into a local `.m4a` file. Recording does not stop on silence and does not auto-send.

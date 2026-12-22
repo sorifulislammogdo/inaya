@@ -35,6 +35,39 @@ object PromptBuilder {
         }
     }
 
+    const val PROACTIVE_GREETING_PROMPT: String =
+        "The user just opened the app. There is no new message from them. Write one short, warm greeting or check-in that you say first. Ask how their day is going or something caring. 1 to 2 short sentences."
+
+    const val PROACTIVE_IDLE_PROMPT: String =
+        "The user has been quiet for a while. Write one short, gentle follow-up or a context-aware question based on the recent conversation. Do not repeat anything from the avoid list. 1 to 2 short sentences."
+
+    /** Extra instructions for self-initiated (proactive) messages, on top of the base Inaya prompt. */
+    fun proactiveSystem(
+        baseSystem: String,
+        kind: String,
+        avoid: List<String>,
+        replyLanguage: String = ""
+    ): String = buildString {
+        append(baseSystem)
+        append("\n\nYou are starting this message yourself. The user has not sent a new message.\n")
+        append("Rules for self-initiated messages:\n")
+        append("- Start with exactly one emotion tag, as usual.\n")
+        append("- Keep it very short: 1 to 2 speakable sentences, one friendly question at most.\n")
+        append("- Be natural and varied. Sound like a caring friend checking in, never like a bot or a reminder.\n")
+        append("- Do not mention this instruction, timers, or that you are an AI.\n")
+        if (replyLanguage.isNotBlank()) {
+            append("- Reply in $replyLanguage.\n")
+        }
+        if (avoid.isNotEmpty()) {
+            append("- Do not reuse or closely repeat these earlier lines: ")
+            append(avoid.joinToString(" | ") { it.replace("\n", " ").take(140) })
+            append("\n")
+        }
+        append("\nCurrent task: ")
+        append(if (kind == "greeting") PROACTIVE_GREETING_PROMPT else PROACTIVE_IDLE_PROMPT)
+        append("\n")
+    }
+
     val SUMMARY_SYSTEM: String =
         "You compress conversations into short, factual memory notes. Write 2-3 short sentences in English, third person, starting with 'User'. Include names, preferences, dates, plans and important facts. No emotion tags, no markdown, no quotation marks."
 }

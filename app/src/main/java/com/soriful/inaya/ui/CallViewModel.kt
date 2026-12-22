@@ -22,8 +22,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
 class CallViewModel(app: Application) : AndroidViewModel(app) {
     private val container = (app as InayaApp).container
@@ -78,6 +80,14 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     private var avatarSpeaking = false
     private var lastSummaryAt = 0
     private var summarizing = false
+    private var proactiveJob: Job? = null
+    private var proactiveBusy = false
+    private var proactiveCount = 0
+    private val proactiveShown = ArrayList<String>()
+    private var lastProactiveAt = 0L
+    private var lastProactiveActivity = SystemClock.elapsedRealtime()
+    private var observedProactiveEnabled = settingsRepo.value.proactiveEnabled
+    private var observedProactiveIdle = settingsRepo.value.proactiveIdleSeconds
 
     init {
         tts.listener = object : TtsManager.Listener {
@@ -102,6 +112,207 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             settingsRepo.settings.collect { s ->
                 avatar.setConfig(s.animationIntensity, s.lipSyncSensitivity, s.idleSway)
                 _state.update { it.copy(muted = s.muted) }
+                if (s.proactiveEnabled != observedProactiveEnabled || s.proactiveIdleSeconds != observedProactiveIdle) {
+                    observedProactiveEnabled = s.proactiveEnabled
+                    observedProactiveIdle = s.proactiveIdleSeconds
+                    lastProactiveActivity = SystemClock.elapsedRealtime()
+                    restartProactiveIdleTimer()
+                }
+            }
+        }
+        restartProactiveIdleTimer()
+        viewModelScope.launch {
+            delay(OPEN_GREETING_DELAY_MS)
+            maybeOpenGreeting()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Proactive / self-initiated conversation
+    // ------------------------------------------------------------------
+
+    /** Any user action (typing, recording, sending) resets the idle countdown. */
+    fun noteUserActivity() {
+        lastProactiveActivity = SystemClock.elapsedRealtime()
+    }
+
+    private fun restartProactiveIdleTimer() {
+        proactiveJob?.cancel()
+        proactiveJob = null
+        if (!settingsRepo.value.proactiveEnabled) return
+        proactiveJob = viewModelScope.launch {
+            while (isActive) {
+                delay(1000)
+                val s = settingsRepo.value
+                if (!s.proactiveEnabled) break
+                val st = _state.value
+                if (st.thinking || st.recording || st.transcribing || st.listening || avatarSpeaking || proactiveBusy) {
+                    lastProactiveActivity = SystemClock.elapsedRealtime()
+                    continue
+                }
+                if (proactiveCount >= MAX_PROACTIVE_PER_SESSION) break
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastProactiveActivity >= s.proactiveIdleSeconds.toLong() * 1000L &&
+                    now - lastProactiveAt >= MIN_PROACTIVE_GAP_MS
+                ) {
+                    lastProactiveActivity = now
+                    triggerProactive("idle")
+                }
+            }
+        }
+    }
+
+    private fun maybeOpenGreeting() {
+        val s = settingsRepo.value
+        if (!s.proactiveEnabled) return
+        val st = _state.value
+        if (st.thinking || st.recording || st.transcribing || st.listening || proactiveBusy) return
+        if (proactiveCount >= MAX_PROACTIVE_PER_SESSION) return
+        val now = System.currentTimeMillis()
+        val last = settingsRepo.lastProactiveGreetingAt()
+        if (last > 0L && now >= last && now - last < OPEN_GREETING_COOLDOWN_MS) return
+        triggerProactive("greeting")
+    }
+
+    private fun isValidProactive(display: String): Boolean {
+        val t = display.trim()
+        if (t.isEmpty()) return false
+        val lower = t.lowercase()
+        if (lower == "null" || lower == "undefined" || lower == "none") return false
+        if (t == "{}" || t == "[]") return false
+        return true
+    }
+
+    private fun triggerProactive(kind: String) {
+        if (proactiveBusy) return
+        val st = _state.value
+        if (st.thinking || st.recording || st.transcribing || st.listening) return
+        val s = settingsRepo.value
+        if (!s.proactiveEnabled) return
+        if (proactiveCount >= MAX_PROACTIVE_PER_SESSION) return
+        val now = SystemClock.elapsedRealtime()
+        if (kind == "idle" && now - lastProactiveAt < MIN_PROACTIVE_GAP_MS) return
+        proactiveBusy = true
+        lastProactiveAt = now
+        lastProactiveActivity = now
+        viewModelScope.launch {
+            try {
+                val raw = generateProactive(kind)
+                if (raw.isNullOrBlank()) return@launch
+                val (emotion, tagged) = ReplyParser.splitEmotion(raw)
+                val display = ReplyParser.stripTags(tagged).trim().ifEmpty { tagged.trim() }
+                if (!isValidProactive(display)) return@launch
+                // Re-check guards: the user may have started recording or sent a message while we generated.
+                val cur = _state.value
+                if (cur.thinking || cur.recording || cur.transcribing || cur.listening) return@launch
+                val lastAssistant = cur.messages.asReversed().firstOrNull { it.role == "assistant" }?.content?.trim()
+                val duplicate = proactiveShown.any { it.equals(display, ignoreCase = true) } ||
+                    (!lastAssistant.isNullOrBlank() && lastAssistant.equals(display, ignoreCase = true))
+                if (duplicate) return@launch
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        chatRepo.addMessage(
+                            role = "assistant",
+                            content = display,
+                            emotion = emotion,
+                            provider = "proactive",
+                            model = if (kind == "greeting") "app-open greeting" else "idle follow-up"
+                        )
+                    }
+                }
+                proactiveShown.add(display)
+                proactiveCount++
+                lastProactiveAt = SystemClock.elapsedRealtime()
+                lastProactiveActivity = lastProactiveAt
+                _state.update { it.copy(emotion = emotion) }
+                avatar.setEmotion(emotion)
+                if (kind == "greeting") {
+                    avatar.wave()
+                    settingsRepo.setLastProactiveGreetingAt(System.currentTimeMillis())
+                }
+                speakProactive(tagged, emotion)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Self-initiated messages are best-effort and never interrupt chat.
+            } finally {
+                proactiveBusy = false
+            }
+        }
+    }
+
+    private suspend fun generateProactive(kind: String): String? {
+        val lang = if (_state.value.lastLanguage == "bn") "bn" else "en"
+        val replyLanguage = if (lang == "bn") "Bangla" else "English"
+        val avoid = proactiveShown.takeLast(6)
+        val query = when (kind) {
+            "greeting" -> "how is the day going"
+            else -> _state.value.messages.lastOrNull { it.role == "user" }?.content?.take(120).orEmpty().ifBlank { "recent conversation" }
+        }
+        val memoryContext = withContext(Dispatchers.IO) {
+            runCatching { memoryRepo.buildContext(query) }.getOrDefault("")
+        }
+        val system = PromptBuilder.proactiveSystem(
+            baseSystem = PromptBuilder.system(memoryContext, replyLanguage),
+            kind = kind,
+            avoid = avoid,
+            replyLanguage = replyLanguage
+        )
+        if (container.llmEngine.hasAnyKey()) {
+            val history = withContext(Dispatchers.IO) {
+                runCatching { chatRepo.recentDialogue(6) }.getOrDefault(emptyList())
+            }
+            val reply = runCatching {
+                container.llmEngine.generate(system, history, "Write your message now.", 180)
+            }.getOrNull()
+            val raw = reply?.text?.trim()
+            if (!raw.isNullOrBlank()) {
+                val (_, body) = ReplyParser.splitEmotion(raw)
+                val display = ReplyParser.stripTags(body).trim().ifEmpty { body.trim() }
+                val duplicate = display.isBlank() || proactiveShown.any { it.equals(display, ignoreCase = true) }
+                if (!duplicate && isValidProactive(display)) return raw
+            }
+        }
+        return fallbackProactive(kind, lang)
+    }
+
+    /** Local varied fallback used when no LLM key is configured or the model call fails. */
+    private fun fallbackProactive(kind: String, lang: String): String? {
+        val pool = when {
+            kind == "greeting" && lang == "bn" -> GREETING_FALLBACK_BN
+            kind == "greeting" -> GREETING_FALLBACK_EN
+            lang == "bn" -> IDLE_FALLBACK_BN
+            else -> IDLE_FALLBACK_EN
+        }
+        val unused = pool.filter { item ->
+            val (_, body) = ReplyParser.splitEmotion(item)
+            val display = ReplyParser.stripTags(body).trim()
+            proactiveShown.none { it.equals(display, ignoreCase = true) }
+        }
+        if (unused.isEmpty()) return null
+        return unused[Random.nextInt(unused.size)]
+    }
+
+    /** Speaks a proactive message only when allowed: respects mute and the ElevenLabs quota guard. */
+    private suspend fun speakProactive(spokenWithTags: String, emotion: String) {
+        if (settingsRepo.value.muted) return
+        val plain = ReplyParser.stripTags(spokenWithTags).trim()
+        if (!isValidProactive(plain)) return
+        val remaining = settingsRepo.elevenLabsQuotaRemaining()
+        // Keep a small reserve so proactive lines never drain the monthly quota.
+        val allowElevenLabs = remaining > plain.length + PROACTIVE_QUOTA_RESERVE
+        ttsJob?.cancel()
+        ttsJob = viewModelScope.launch {
+            try {
+                tts.speak(spokenWithTags, emotion, allowElevenLabs = allowElevenLabs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Voice problems never interrupt the chat.
+            } finally {
+                avatarSpeaking = false
+                avatar.setSpeaking(false)
+                refreshStatus()
             }
         }
     }
@@ -174,6 +385,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     /** Starts recording audio into a local file. Recording keeps going until the user taps Send or Cancel. */
     fun startRecording(): Boolean {
         if (_state.value.recording || _state.value.transcribing) return false
+        noteUserActivity()
         return try {
             val file = java.io.File(getApplication<Application>().cacheDir, "stt_${System.currentTimeMillis()}.m4a")
             recordingFile = file
@@ -279,6 +491,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelRecording() {
+        noteUserActivity()
         val mr = recorder
         val file = recordingFile
         recorder = null
@@ -323,6 +536,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val language = if (text.any { it.code in 0x0980..0x09FF }) "bn" else "en"
+        noteUserActivity()
         // Stop any reply that is still being spoken.
         ttsJob?.cancel()
         tts.stop()
@@ -445,6 +659,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        proactiveJob?.cancel()
         stopTimer()
         transcribeJob?.cancel()
         val mr = recorder
@@ -461,6 +676,37 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        private const val MAX_PROACTIVE_PER_SESSION = 4
+        private const val MIN_PROACTIVE_GAP_MS = 30_000L
+        private const val OPEN_GREETING_DELAY_MS = 1500L
+        private const val OPEN_GREETING_COOLDOWN_MS = 4 * 60 * 60 * 1000L
+        private const val PROACTIVE_QUOTA_RESERVE = 400
+
+        private val GREETING_FALLBACK_EN = listOf(
+            "[happy] Hi! How is your day going so far?",
+            "[happy] Hey, good to see you. How are you feeling today?",
+            "[happy] Hello! I was hoping you would stop by. How has your day been?",
+            "[happy] Hi there! What are you up to right now?"
+        )
+        private val GREETING_FALLBACK_BN = listOf(
+            "[happy] হ্যালো! আজকের দিনটা কেমন যাচ্ছে তোমার?",
+            "[happy] হাই! অনেকক্ষণ পর দেখা। আজ কেমন আছ?",
+            "[happy] হ্যালো! আজকের দিনটা কেমন কাটছে বলো?",
+            "[happy] হাই! এই মুহূর্তে কী করছ?"
+        )
+        private val IDLE_FALLBACK_EN = listOf(
+            "[neutral] Still there? Want to tell me what you are thinking about?",
+            "[neutral] Just checking in. How are things going?",
+            "[happy] If you want, tell me one small thing that happened today.",
+            "[neutral] I am here whenever you want to talk. What is on your mind?"
+        )
+        private val IDLE_FALLBACK_BN = listOf(
+            "[neutral] তুমি কি এখনো আছো? কী ভাবছ বলবে?",
+            "[neutral] শুধু খোঁজ নিচ্ছিলাম। সব ঠিক আছে তো?",
+            "[happy] চাইলে আজকের একটা ছোট ঘটনা বলো।",
+            "[neutral] আমি এখানেই আছি। মনের কথা কী আছে?"
+        )
+
         private val GREETING_REGEX = Regex(
             "^\\s*(hi|hello|hey|hy|assalamu?\\s*alaikum|আসসালামু\\s*আলাইকুম|হাই|হ্যালো|হেই|কেমন\\s*আছ)",
             RegexOption.IGNORE_CASE

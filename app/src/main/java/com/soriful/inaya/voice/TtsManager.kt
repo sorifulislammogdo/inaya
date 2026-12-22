@@ -102,8 +102,9 @@ class TtsManager(
         }
     }
 
-    /** Speaks the reply. Suspend until playback ends or is cancelled. */
-    suspend fun speak(spokenTextWithTags: String, emotion: String?) {
+    /** Speaks the reply. Suspend until playback ends or is cancelled.
+     *  When allowElevenLabs is false, ElevenLabs is skipped (local TTS fallback still applies). */
+    suspend fun speak(spokenTextWithTags: String, emotion: String?, allowElevenLabs: Boolean = true) {
         val s = settings.value
         if (s.muted) return
         val plain = ReplyParser.stripTags(spokenTextWithTags).trim()
@@ -114,7 +115,7 @@ class TtsManager(
             val elevenKeys = settings.enabledElevenLabsKeys().ifEmpty {
                 listOf(settings.getSecret(SettingsRepository.KEY_ELEVENLABS).trim()).filter { it.isNotEmpty() }
             }
-            if (elevenKeys.isNotEmpty() && s.voiceId.isNotBlank()) {
+            if (allowElevenLabs && elevenKeys.isNotEmpty() && s.voiceId.isNotBlank()) {
                 val remaining = settings.elevenLabsQuotaRemaining()
                 if (remaining < plain.length) {
                     onQuotaExhausted?.invoke()

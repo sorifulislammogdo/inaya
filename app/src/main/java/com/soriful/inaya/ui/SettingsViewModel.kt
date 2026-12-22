@@ -277,6 +277,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ----- Proactive conversation -----
+    fun setProactiveEnabled(enabled: Boolean) = repo.setProactiveEnabled(enabled)
+    fun setProactiveIdleSeconds(seconds: Int) = repo.setProactiveIdleSeconds(seconds)
+
     // ----- Avatar -----
     fun setAnimationIntensity(value: Float) = repo.setAnimationIntensity(value)
     fun setLipSyncSensitivity(value: Float) = repo.setLipSyncSensitivity(value)

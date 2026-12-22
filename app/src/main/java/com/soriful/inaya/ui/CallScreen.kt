@@ -176,7 +176,10 @@ fun CallRoute(
         state = state,
         avatar = vm.avatar,
         input = input,
-        onInputChange = { input = it },
+        onInputChange = {
+            input = it
+            if (it.isNotBlank()) vm.noteUserActivity()
+        },
         onSend = {
             val text = input.trim()
             if (text.isNotEmpty() && !state.thinking) {
