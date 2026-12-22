@@ -156,7 +156,7 @@ fun CallRoute(
     }
 
     fun onMicClick() {
-        if (state.listening || state.recording) return
+        if (state.listening || state.recording || state.transcribing) return
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (!granted) {
             permLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -186,6 +186,8 @@ fun CallRoute(
         },
         onMicClick = ::onMicClick,
         onStopRecording = vm::stopRecordingAndTranscribe,
+        onPauseRecording = vm::pauseRecording,
+        onResumeRecording = vm::resumeRecording,
         onCancelRecording = vm::cancelRecording,
         onToggleMute = vm::toggleMute,
         onOpenSettings = onOpenSettings,
@@ -204,6 +206,8 @@ private fun CallScreen(
     onSend: () -> Unit,
     onMicClick: () -> Unit,
     onStopRecording: () -> Unit = {},
+    onPauseRecording: () -> Unit = {},
+    onResumeRecording: () -> Unit = {},
     onCancelRecording: () -> Unit = {},
     onToggleMute: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -293,6 +297,8 @@ private fun CallScreen(
             onSend = onSend,
             onMicClick = onMicClick,
             onStopRecording = onStopRecording,
+            onPauseRecording = onPauseRecording,
+            onResumeRecording = onResumeRecording,
             onCancelRecording = onCancelRecording,
             onDismissBanner = onDismissBanner,
             onRetry = onRetry,
@@ -475,6 +481,8 @@ private fun ChatPanel(
     onSend: () -> Unit,
     onMicClick: () -> Unit,
     onStopRecording: () -> Unit = {},
+    onPauseRecording: () -> Unit = {},
+    onResumeRecording: () -> Unit = {},
     onCancelRecording: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onRetry: () -> Unit = {},
@@ -549,9 +557,15 @@ private fun ChatPanel(
 
             if (state.recording) {
                 RecordingBar(
+                    elapsedMs = state.recordingElapsedMs,
+                    paused = state.recordingPaused,
+                    onPause = onPauseRecording,
+                    onResume = onResumeRecording,
                     onStop = onStopRecording,
                     onCancel = onCancelRecording
                 )
+            } else if (state.transcribing) {
+                ProcessingBar(onCancel = onCancelRecording)
             }
             InputRow(
                 input = input,
@@ -559,6 +573,7 @@ private fun ChatPanel(
                 onSend = onSend,
                 onMicClick = onMicClick,
                 listening = state.listening,
+                transcribing = state.transcribing,
                 canSend = input.isNotBlank() && !state.thinking
             )
         }
@@ -572,8 +587,10 @@ private fun InputRow(
     onSend: () -> Unit,
     onMicClick: () -> Unit,
     listening: Boolean,
+    transcribing: Boolean,
     canSend: Boolean
 ) {
+    val micBusy = listening || transcribing
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -585,12 +602,12 @@ private fun InputRow(
             modifier = Modifier
                 .size(46.dp)
                 .clip(CircleShape)
-                .background(if (listening) Color(0xFFB33A3A) else Color(0x26FFFFFF))
+                .background(if (micBusy) Color(0xFFB33A3A) else Color(0x26FFFFFF))
                 .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                .clickable(onClick = onMicClick),
+                .clickable(enabled = !micBusy, onClick = onMicClick),
             contentAlignment = Alignment.Center
         ) {
-            if (listening) {
+            if (micBusy) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(22.dp),
                     color = Color.White,
@@ -612,7 +629,11 @@ private fun InputRow(
             modifier = Modifier.weight(1f),
             placeholder = {
                 Text(
-                    text = if (listening) "Listening…" else "Message Inaya… (বাংলা / English)",
+                    text = when {
+                        transcribing -> "Transcribing…"
+                        listening -> "Listening…"
+                        else -> "Message Inaya… (বাংলা / English)"
+                    },
                     color = InayaOnSurfaceDim.copy(alpha = 0.65f),
                     fontSize = 14.sp,
                     maxLines = 1
@@ -708,7 +729,14 @@ private fun MessageBubble(msg: MessageEntity) {
 }
 
 @Composable
-private fun RecordingBar(onStop: () -> Unit, onCancel: () -> Unit) {
+private fun RecordingBar(
+    elapsedMs: Long,
+    paused: Boolean,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onStop: () -> Unit,
+    onCancel: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -720,10 +748,49 @@ private fun RecordingBar(onStop: () -> Unit, onCancel: () -> Unit) {
     ) {
         CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color(0xFFE87A7A), strokeWidth = 2.dp)
         Spacer(Modifier.width(8.dp))
-        Text("Listening…", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        TextButton(onClick = onStop) { Text("Stop", color = Color(0xFFE87A7A), fontSize = 12.sp) }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (paused) "Recording paused" else "Recording",
+                color = Color.White,
+                fontSize = 13.sp
+            )
+            Text(
+                text = formatElapsed(elapsedMs),
+                color = Color.White.copy(alpha = 0.75f),
+                fontSize = 11.sp
+            )
+        }
+        TextButton(onClick = if (paused) onResume else onPause) {
+            Text(if (paused) "Resume" else "Pause", color = InayaPeachSoft, fontSize = 12.sp)
+        }
+        TextButton(onClick = onStop) { Text("Send", color = InayaPeachSoft, fontSize = 12.sp) }
         TextButton(onClick = onCancel) { Text("Cancel", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp) }
     }
+}
+
+@Composable
+private fun ProcessingBar(onCancel: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF2A223A))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = InayaPeachSoft, strokeWidth = 2.dp)
+        Spacer(Modifier.width(8.dp))
+        Text("Transcribing…", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = onCancel) { Text("Cancel", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp) }
+    }
+}
+
+private fun formatElapsed(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", min, sec)
 }
 
 @Composable

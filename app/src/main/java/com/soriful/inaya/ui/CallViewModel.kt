@@ -11,6 +11,7 @@ import com.soriful.inaya.data.ReplyParser
 import com.soriful.inaya.llm.LlmException
 import com.soriful.inaya.llm.PromptBuilder
 import android.media.MediaRecorder
+import android.os.SystemClock
 import com.soriful.inaya.voice.GroqStt
 import com.soriful.inaya.voice.TtsManager
 import kotlinx.coroutines.CancellationException
@@ -49,6 +50,9 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         val emotion: String = "neutral",
         val listening: Boolean = false,
         val recording: Boolean = false,
+        val recordingPaused: Boolean = false,
+        val recordingElapsedMs: Long = 0L,
+        val transcribing: Boolean = false,
         val muted: Boolean = false,
         val memoryCount: Int = 0,
         val provider: String? = null,
@@ -64,6 +68,11 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     private var ttsJob: Job? = null
     private var recorder: MediaRecorder? = null
     private var recordingFile: java.io.File? = null
+    private var recordingTimerJob: Job? = null
+    private var transcribeJob: Job? = null
+    private var recordingStartedAt: Long = 0L
+    private var recordingPausedAt: Long = 0L
+    private var recordingPausedAccum: Long = 0L
     private var bannerJob: Job? = null
     @Volatile
     private var avatarSpeaking = false
@@ -151,9 +160,20 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         return if (_state.value.lastLanguage == "bn") java.util.Locale("bn", "BD") else java.util.Locale.US
     }
 
-    /** Starts recording audio for Groq STT. Returns false if recording could not start. */
+    private fun currentRecordingElapsedMs(): Long {
+        if (recordingStartedAt == 0L) return 0L
+        val now = if (_state.value.recordingPaused) recordingPausedAt else SystemClock.elapsedRealtime()
+        return (now - recordingStartedAt - recordingPausedAccum).coerceAtLeast(0L)
+    }
+
+    private fun stopTimer() {
+        recordingTimerJob?.cancel()
+        recordingTimerJob = null
+    }
+
+    /** Starts recording audio into a local file. Recording keeps going until the user taps Send or Cancel. */
     fun startRecording(): Boolean {
-        if (_state.value.recording) return false
+        if (_state.value.recording || _state.value.transcribing) return false
         return try {
             val file = java.io.File(getApplication<Application>().cacheDir, "stt_${System.currentTimeMillis()}.m4a")
             recordingFile = file
@@ -165,27 +185,68 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             mr.prepare()
             mr.start()
             recorder = mr
-            _state.update { it.copy(recording = true, listening = true) }
+            recordingStartedAt = SystemClock.elapsedRealtime()
+            recordingPausedAt = 0L
+            recordingPausedAccum = 0L
+            _state.update { it.copy(recording = true, recordingPaused = false, recordingElapsedMs = 0L, listening = true) }
             avatar.setListening(true)
             refreshStatus()
+            stopTimer()
+            recordingTimerJob = viewModelScope.launch {
+                while (_state.value.recording) {
+                    _state.update { it.copy(recordingElapsedMs = currentRecordingElapsedMs()) }
+                    delay(200)
+                }
+            }
             true
         } catch (t: Throwable) {
+            stopTimer()
             runCatching { recorder?.release() }
             recorder = null
             recordingFile = null
+            recordingStartedAt = 0L
+            _state.update { it.copy(recording = false, recordingPaused = false, recordingElapsedMs = 0L, listening = false) }
             false
         }
     }
 
-    /** Stops recording and transcribes via Groq, then sends the result. Falls back notice on failure. */
+    /** Pauses the active recording; the file stays open and resume continues in the same file. */
+    fun pauseRecording() {
+        val mr = recorder ?: return
+        if (!_state.value.recording || _state.value.recordingPaused) return
+        val ok = runCatching { mr.pause() }.isSuccess
+        if (!ok) return
+        recordingPausedAt = SystemClock.elapsedRealtime()
+        _state.update { it.copy(recordingPaused = true, recordingElapsedMs = currentRecordingElapsedMs()) }
+    }
+
+    /** Resumes a paused recording without cutting off the audio. */
+    fun resumeRecording() {
+        val mr = recorder ?: return
+        if (!_state.value.recording || !_state.value.recordingPaused) return
+        val ok = runCatching { mr.resume() }.isSuccess
+        if (!ok) return
+        if (recordingPausedAt > 0L) recordingPausedAccum += SystemClock.elapsedRealtime() - recordingPausedAt
+        recordingPausedAt = 0L
+        _state.update { it.copy(recordingPaused = false) }
+    }
+
+    /** Stops recording, transcribes the finished file, then sends the transcript. */
     fun stopRecordingAndTranscribe() {
         val mr = recorder
         val file = recordingFile
         recorder = null
         recordingFile = null
+        stopTimer()
+        if (_state.value.recordingPaused) {
+            runCatching { mr?.resume() }
+        }
         runCatching { mr?.stop() }
         runCatching { mr?.release() }
-        _state.update { it.copy(recording = false) }
+        recordingStartedAt = 0L
+        recordingPausedAt = 0L
+        recordingPausedAccum = 0L
+        _state.update { it.copy(recording = false, recordingPaused = false, recordingElapsedMs = 0L) }
         avatar.setListening(false)
         refreshStatus()
         if (file == null || !file.exists() || file.length() <= 0L) {
@@ -193,16 +254,26 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             showBanner("No audio captured. Try again.")
             return
         }
-        viewModelScope.launch {
-            val transcript = groqStt.transcribe(file, if (_state.value.lastLanguage == "bn") "bn" else "en")
-            runCatching { file.delete() }
-            _state.update { it.copy(listening = false) }
+        transcribeJob?.cancel()
+        transcribeJob = viewModelScope.launch {
+            _state.update { it.copy(transcribing = true, listening = true) }
             refreshStatus()
-            if (transcript.isNullOrBlank()) {
-                showBanner("Groq STT failed. Falling back to device speech recognition.")
-                onGoogleSttFallback?.invoke()
-            } else {
-                sendMessage(transcript)
+            try {
+                val transcript = groqStt.transcribe(file, if (_state.value.lastLanguage == "bn") "bn" else "en")
+                runCatching { file.delete() }
+                _state.update { it.copy(transcribing = false, listening = false) }
+                refreshStatus()
+                if (transcript.isNullOrBlank()) {
+                    showBanner("Groq STT failed. Falling back to device speech recognition.")
+                    onGoogleSttFallback?.invoke()
+                } else {
+                    sendMessage(transcript)
+                }
+            } finally {
+                if (_state.value.transcribing) {
+                    _state.update { it.copy(transcribing = false, listening = false) }
+                    refreshStatus()
+                }
             }
         }
     }
@@ -212,10 +283,19 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         val file = recordingFile
         recorder = null
         recordingFile = null
+        stopTimer()
+        transcribeJob?.cancel()
+        transcribeJob = null
+        if (_state.value.recordingPaused) {
+            runCatching { mr?.resume() }
+        }
         runCatching { mr?.stop() }
         runCatching { mr?.release() }
         runCatching { file?.delete() }
-        _state.update { it.copy(recording = false, listening = false) }
+        recordingStartedAt = 0L
+        recordingPausedAt = 0L
+        recordingPausedAccum = 0L
+        _state.update { it.copy(recording = false, recordingPaused = false, recordingElapsedMs = 0L, transcribing = false, listening = false) }
         avatar.setListening(false)
         refreshStatus()
     }
@@ -365,6 +445,14 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        stopTimer()
+        transcribeJob?.cancel()
+        val mr = recorder
+        recorder = null
+        recordingFile?.let { runCatching { it.delete() } }
+        recordingFile = null
+        runCatching { mr?.stop() }
+        runCatching { mr?.release() }
         ttsJob?.cancel()
         tts.listener = null
         tts.stop()

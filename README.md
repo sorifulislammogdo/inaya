@@ -192,10 +192,15 @@ No key yet? Inaya still runs, and the chat shows a clear message asking you to a
 
 ### 6. Voice input
 
-- The mic button requests `RECORD_AUDIO`, then opens the system speech
-  recognizer (`RecognizerIntent.ACTION_RECOGNIZE_SPEECH`). The first result is
-  sent as a normal user message. If no recognizer is installed, Inaya shows a
-  short notice.
+- The mic button requests `RECORD_AUDIO`.
+- With a Groq key, tapping the mic starts a push-to-record message: a local
+  recording bar shows a timer and Pause/Resume, Send and Cancel buttons.
+  Recording does not stop on silence. `Send` runs Groq Whisper on the finished
+  file and then sends the transcript; `Cancel` discards it.
+- Without a Groq key, or if Groq transcription fails, Inaya opens the system
+  speech recognizer (`RecognizerIntent.ACTION_RECOGNIZE_SPEECH`). The first
+  result is sent as a normal user message. If no recognizer is installed,
+  Inaya shows a short notice.
 
 ---
 

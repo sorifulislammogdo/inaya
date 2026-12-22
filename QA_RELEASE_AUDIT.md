@@ -1,5 +1,42 @@
 # Inaya Android — QA Build Audit (v1.0.4, versionCode 5)
 
+## Follow-up build: push-to-record voice messages + About metadata sync
+
+Focused update on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). No new providers or major features were added. All earlier PR #2 fixes stay in place.
+
+### 1. Push-to-Record voice messages
+
+- Tapping the mic with a Groq key starts a recording into a local `.m4a` file. Recording does not stop on silence and does not auto-send.
+- A compact bottom bar shows `Recording` / `Recording paused` and an elapsed timer (`m:ss`). It has `Pause` / `Resume`, `Send` and `Cancel` buttons. The avatar and chat stay visible.
+- `Pause` calls `MediaRecorder.pause()`; `Resume` continues in the same file. Breaths and pauses do not cut the message.
+- `Send` stops the recorder, shows `Transcribing…`, runs Groq Whisper (multi-key rotation) on the finished file, then sends the transcript as a user message.
+- `Cancel` during recording or transcription discards the file and stops the job.
+- If Groq STT fails or no Groq key exists, the existing Google speech recognizer fallback runs.
+- Files changed: `ui/CallViewModel.kt` (recording timer, pause/resume, transcribing state, cancel/cleanup), `ui/CallScreen.kt` (`RecordingBar` with timer and Pause/Resume/Send/Cancel, `ProcessingBar`, disabled mic while busy).
+
+### 2. About screen and build metadata sync
+
+- The About tab no longer hardcodes `Version 1.0.0`. It reads `BuildConfig.VERSION_NAME` and `BuildConfig.VERSION_CODE` (1.0.4 / 5) and shows package ID and build type.
+- New `Active capabilities` card is built from saved settings: configured LLM providers with key counts and models, routing mode, active STT (Groq Whisper model when a Groq key exists, otherwise Google device recognizer), and TTS (ElevenLabs key count/model/voice ID plus local TTS fallback state).
+- New `Features in this build` card lists the current feature set.
+- Files changed: `ui/SettingsScreen.kt`.
+
+### Follow-up build artifact
+
+- `assembleDebug` PASS, `assembleRelease` PASS.
+- Release APK: `app/build/outputs/apk/release/app-release.apk`, 12,513,336 bytes = 12.51 MB = 11.93 MiB (7,652 bytes larger than the first v1.0.4 audit build).
+- Version: versionCode `5`, versionName `1.0.4`. SDK: minSdk 24, targetSdk 35, compileSdk 35.
+- Signing: v2 true, v3 true, v1 false. Cert SHA-256 unchanged: `9c2a225891efe4cf2cf150907f39aceebea960456ccede7a431e8f7fdb746b2e`.
+- `lib/`: `lib/arm64-v8a/libandroidx.graphics.path.so` (10,096 bytes), `lib/armeabi-v7a/libandroidx.graphics.path.so` (7,252 bytes). No ABI dropped.
+- Assets (4): `assets/avatar/inaya_avatar.svg` 11,673; `assets/avatar/rig.html` 19,207; `assets/dexopt/baseline.prof` 7,616; `assets/dexopt/baseline.profm` 378. No asset dropped.
+- ZIP entries: 176, total uncompressed 45,676,762 bytes.
+- `classes*.dex` uncompressed: `classes.dex` 32,447,444; `classes2.dex` 9,397,320; `classes3.dex` 3,070,948.
+
+### Runtime test status
+
+- Still not installed or tested on a physical phone or emulator: this build environment has no Android device and no emulator (`adb devices` shows no devices).
+- The items to check on a phone: install the release APK, chat send/receive, retry button after a failed reply, Groq STT recording with Pause/Resume/Send/Cancel, Google STT fallback, ElevenLabs voice and quota fallback, avatar lip-sync/hand/blink motion, and About version/capabilities text.
+
 ## Delivery
 
 - **Code commit:** `38a05a1cbd2c38887f5990d3baca10e55ff801ec` (`38a05a1`)

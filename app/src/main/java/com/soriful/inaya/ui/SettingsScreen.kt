@@ -77,8 +77,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.soriful.inaya.BuildConfig
 import com.soriful.inaya.R
+import com.soriful.inaya.data.AppSettings
 import com.soriful.inaya.data.LLM_PRESETS
+import com.soriful.inaya.data.ProviderKey
 import com.soriful.inaya.data.LlmProvider
 import com.soriful.inaya.data.VOICE_MODEL_PRESETS
 import com.soriful.inaya.ui.theme.InayaBg
@@ -188,7 +191,13 @@ fun SettingsRoute(
                         onClearChat = { confirmClear = true }
                     )
                     3 -> AvatarTab(settings, vm)
-                    else -> AboutTab()
+                    else -> AboutTab(
+                        settings = settings,
+                        keys = keys,
+                        keyPools = keyPools,
+                        elevenLabsPool = elevenLabsPool,
+                        groqSttModel = groqSttModel
+                    )
                 }
                 Spacer(Modifier.height(16.dp))
             }
@@ -644,7 +653,15 @@ private fun AvatarTab(settings: com.soriful.inaya.data.AppSettings, vm: Settings
 // Tab 5: About
 // ---------------------------------------------------------------------------
 @Composable
-private fun AboutTab() {
+private fun AboutTab(
+    settings: AppSettings,
+    keys: SettingsViewModel.Keys,
+    keyPools: Map<LlmProvider, List<ProviderKey>>,
+    elevenLabsPool: List<ProviderKey>,
+    groqSttModel: String
+) {
+    val versionName = BuildConfig.VERSION_NAME
+    val versionCode = BuildConfig.VERSION_CODE
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -656,13 +673,59 @@ private fun AboutTab() {
         )
         Spacer(Modifier.height(10.dp))
         Text("Inaya", style = MaterialTheme.typography.headlineMedium, color = InayaOnSurface)
-        Text("Version 1.0.0", style = MaterialTheme.typography.bodyMedium, color = InayaOnSurfaceDim)
+        Text(
+            "Version $versionName (build $versionCode)",
+            style = MaterialTheme.typography.bodyMedium,
+            color = InayaOnSurfaceDim
+        )
         Spacer(Modifier.height(6.dp))
         Text(
             "Created by Soriful Islam Mogdo · Mogdo Studio",
             style = MaterialTheme.typography.bodyMedium,
             color = InayaPeach,
             textAlign = TextAlign.Center
+        )
+    }
+
+    val llmCapabilities = buildLlmCapabilitySummary(settings, keys, keyPools)
+    val sttCapability = buildSttCapabilitySummary(keys, keyPools, groqSttModel)
+    val ttsCapability = buildTtsCapabilitySummary(settings, keys, elevenLabsPool)
+
+    SectionCard("Active capabilities", "Read from this build and your saved settings.") {
+        CapabilityRow("Chat (LLM)", llmCapabilities)
+        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+        CapabilityRow("Speech-to-text (STT)", sttCapability)
+        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+        CapabilityRow("Text-to-speech (TTS)", ttsCapability)
+        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+        CapabilityRow(
+            "Voice messages",
+            "Record, pause/resume, then tap Send to transcribe and send. Cancel discards the recording. No auto-stop on silence."
+        )
+    }
+
+    SectionCard("Features in this build", null) {
+        Text(
+            "• Push-to-record voice messages with timer, pause/resume, Send and Cancel\n" +
+            "• Groq Whisper STT with multi-key rotation; Google device recognizer fallback\n" +
+            "• Multi-provider chat routing: Gemini, OpenRouter, Groq, with multi-key and multi-model failover\n" +
+            "• ElevenLabs TTS with 10,000 chars/month quota guard, per-key failover and local TTS fallback\n" +
+            "• Live avatar: playback-gated lip-sync, blinking, breathing, hand gestures and jaw motion\n" +
+            "• Local Room memory, memory manager and JSON backup/restore\n" +
+            "• Encrypted on-device API key storage (EncryptedSharedPreferences)",
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+
+    SectionCard("Build metadata", null) {
+        Text(
+            "Package: ${BuildConfig.APPLICATION_ID}\n" +
+            "Version: $versionName (versionCode $versionCode)\n" +
+            "Build type: ${if (BuildConfig.DEBUG) "debug" else "release"}\n" +
+            "Avatar asset: assets/avatar/inaya_avatar.svg",
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
         )
     }
 
@@ -681,14 +744,79 @@ private fun AboutTab() {
             style = MaterialTheme.typography.bodySmall
         )
     }
+}
 
-    SectionCard("Build", null) {
-        Text(
-            "Package: com.soriful.inaya\nAvatar: app/src/main/assets/avatar/inaya_avatar.svg\nProviders: Google Gemini, OpenRouter, Groq, ElevenLabs + Android local TTS",
-            color = InayaOnSurfaceDim,
-            style = MaterialTheme.typography.bodySmall
-        )
+@Composable
+private fun CapabilityRow(title: String, value: String) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(title, color = InayaOnSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text(value, color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+private fun keyCount(
+    provider: LlmProvider,
+    keys: SettingsViewModel.Keys,
+    keyPools: Map<LlmProvider, List<ProviderKey>>
+): Int {
+    val poolCount = keyPools[provider].orEmpty().count { it.enabled }
+    val legacyPresent = when (provider) {
+        LlmProvider.GEMINI -> keys.gemini.isNotBlank()
+        LlmProvider.OPENROUTER -> keys.openrouter.isNotBlank()
+        LlmProvider.GROQ -> keys.groq.isNotBlank()
+    }
+    return maxOf(poolCount, if (legacyPresent) 1 else 0)
+}
+
+private fun buildLlmCapabilitySummary(
+    settings: AppSettings,
+    keys: SettingsViewModel.Keys,
+    keyPools: Map<LlmProvider, List<ProviderKey>>
+): String {
+    val configured = LlmProvider.entries.mapNotNull { provider ->
+        val count = keyCount(provider, keys, keyPools)
+        if (count > 0) "${provider.label} (${if (count == 1) "1 key" else "$count keys"}, ${settings.modelFor(provider)})" else null
+    }
+    val routing = if (settings.manualRouting) {
+        "Manual first: ${LlmProvider.fromId(settings.manualProvider).label}, then fallback"
+    } else {
+        "Auto routing with failover"
+    }
+    return if (configured.isEmpty()) {
+        "No LLM key added yet · $routing"
+    } else {
+        configured.joinToString("\n") + "\n" + routing
+    }
+}
+
+private fun buildSttCapabilitySummary(
+    keys: SettingsViewModel.Keys,
+    keyPools: Map<LlmProvider, List<ProviderKey>>,
+    groqSttModel: String
+): String {
+    val groqKeys = keyCount(LlmProvider.GROQ, keys, keyPools)
+    val model = groqSttModel.trim().ifEmpty { "whisper-large-v3" }
+    return if (groqKeys > 0) {
+        "Primary: Groq Whisper ($model) with ${if (groqKeys == 1) "1 key" else "$groqKeys keys"} rotation\nFallback: Google device speech recognizer"
+    } else {
+        "Primary: Google device speech recognizer\nAdd a Groq key to use Groq Whisper first"
+    }
+}
+
+private fun buildTtsCapabilitySummary(
+    settings: AppSettings,
+    keys: SettingsViewModel.Keys,
+    elevenLabsPool: List<ProviderKey>
+): String {
+    val poolCount = elevenLabsPool.count { it.enabled }
+    val elCount = maxOf(poolCount, if (keys.elevenlabs.isNotBlank()) 1 else 0)
+    val model = settings.voiceModel.trim().ifEmpty { "eleven_v4" }
+    val eleven = if (elCount > 0) {
+        "ElevenLabs: ${if (elCount == 1) "1 key" else "$elCount keys"}, model $model, voice ID ${if (settings.voiceId.isBlank()) "not set" else "set"}"
+    } else {
+        "ElevenLabs: no key added yet"
+    }
+    return "$eleven\nLocal TTS fallback: ${if (settings.localTtsFallback) "on" else "off"}"
 }
 
 // ---------------------------------------------------------------------------
