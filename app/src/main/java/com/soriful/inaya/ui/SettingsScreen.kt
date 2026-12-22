@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -100,9 +101,13 @@ fun SettingsRoute(
 ) {
     val settings by vm.settings.collectAsState()
     val keys by vm.keys.collectAsState()
+    val keyPools by vm.keyPools.collectAsState()
+    val modelLists by vm.modelLists.collectAsState()
     val routingTest by vm.routingTest.collectAsState()
     val voiceMessage by vm.voiceMessage.collectAsState()
     val voiceModels by vm.voiceModels.collectAsState()
+    val elevenLabsPool by vm.elevenLabsPool.collectAsState()
+    val groqSttModel by vm.groqSttModel.collectAsState()
     val showModels by vm.showModels.collectAsState()
     val modelsLoading by vm.modelsLoading.collectAsState()
     val storageMessage by vm.storageMessage.collectAsState()
@@ -167,8 +172,8 @@ fun SettingsRoute(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (tab) {
-                    0 -> LlmTab(settings, keys, routingTest, vm)
-                    1 -> VoiceTab(settings, keys, voiceMessage, modelsLoading, vm)
+                    0 -> LlmTab(settings, keys, keyPools, modelLists, routingTest, vm)
+                    1 -> VoiceTab(settings, keys, elevenLabsPool, groqSttModel, voiceMessage, modelsLoading, vm)
                     2 -> MemoryTab(
                         memoryCount = memoryCount,
                         messageCount = messageCount,
@@ -246,13 +251,57 @@ fun SettingsRoute(
 private fun LlmTab(
     settings: com.soriful.inaya.data.AppSettings,
     keys: SettingsViewModel.Keys,
+    keyPools: Map<com.soriful.inaya.data.LlmProvider, List<com.soriful.inaya.data.ProviderKey>>,
+    modelLists: Map<com.soriful.inaya.data.LlmProvider, List<String>>,
     routingTest: SettingsViewModel.RoutingTest,
     vm: SettingsViewModel
 ) {
-    SectionCard("API keys", "Saved only on this device in encrypted storage. Keys are never hardcoded, uploaded or committed.") {
+    SectionCard("API keys", "Saved only on this device in encrypted storage. Multiple keys per provider are supported for failover.") {
+        // Primary single-key fields kept for quick entry; they seed the key pool.
         SecretField("Google Gemini API key", keys.gemini, vm::onGeminiKey)
         SecretField("OpenRouter API key", keys.openrouter, vm::onOpenRouterKey)
         SecretField("Groq API key", keys.groq, vm::onGroqKey)
+    }
+
+    SectionCard("Key pools", "Add multiple keys per provider for automatic failover on 401/403/429/timeout. Toggle to enable or disable a key.") {
+        LlmProvider.entries.forEach { provider ->
+            Text(provider.label, color = InayaOnSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            val pool = keyPools[provider].orEmpty()
+            pool.forEach { k ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Switch(checked = k.enabled, onCheckedChange = { vm.toggleProviderKey(provider, k.id, it) })
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = maskKey(k.value),
+                        color = InayaOnSurfaceDim,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { vm.removeProviderKey(provider, k.id) }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Remove key", tint = InayaError, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            var newKey by remember(provider) { mutableStateOf("") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newKey,
+                    onValueChange = { newKey = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Add ${provider.label} key") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    visualTransformation = PasswordVisualTransformation()
+                )
+                Button(onClick = { vm.addProviderKey(provider, newKey); newKey = "" }, enabled = newKey.isNotBlank()) {
+                    Text("Add")
+                }
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+        }
     }
 
     SectionCard("Routing", "Auto mode picks the best working provider and fails over on rate limits, timeouts or network errors.") {
@@ -286,6 +335,37 @@ private fun LlmTab(
                 shape = RoundedCornerShape(14.dp),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
             )
+            val savedModels = modelLists[provider].orEmpty()
+            if (savedModels.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    savedModels.forEach { m ->
+                        FilterChip(
+                            selected = settings.modelFor(provider) == m,
+                            onClick = { vm.setModel(provider, m) },
+                            label = { Text(m, fontSize = 11.sp) },
+                            trailingIcon = {
+                                IconButton(onClick = { vm.removeProviderModel(provider, m) }, modifier = Modifier.size(16.dp)) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Remove model", modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            var newModel by remember(provider) { mutableStateOf("") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newModel,
+                    onValueChange = { newModel = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Add model ID") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Button(onClick = { vm.addProviderModel(provider, newModel); newModel = "" }, enabled = newModel.isNotBlank()) {
+                    Text("Add")
+                }
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LLM_PRESETS.filter { it.provider == provider }.forEach { preset ->
                     FilterChip(
@@ -345,12 +425,40 @@ private fun LlmTab(
 private fun VoiceTab(
     settings: com.soriful.inaya.data.AppSettings,
     keys: SettingsViewModel.Keys,
+    elevenLabsPool: List<com.soriful.inaya.data.ProviderKey>,
+    groqSttModel: String,
     voiceMessage: String?,
     modelsLoading: Boolean,
     vm: SettingsViewModel
 ) {
     SectionCard("ElevenLabs voice", "Add your own xi-api-key, a Bengali voice ID and a model ID. Any future model ID can be typed in.") {
         SecretField("ElevenLabs xi-api-key", keys.elevenlabs, vm::onElevenLabsKey)
+        // Additional ElevenLabs keys for failover
+        elevenLabsPool.forEach { k ->
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = k.enabled, onCheckedChange = { vm.toggleElevenLabsKey(k.id, it) })
+                Spacer(Modifier.width(8.dp))
+                Text(maskKey(k.value), color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                IconButton(onClick = { vm.removeElevenLabsKey(k.id) }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Remove key", tint = InayaError, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+        var newElKey by remember { mutableStateOf("") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = newElKey,
+                onValueChange = { newElKey = it },
+                modifier = Modifier.weight(1f),
+                label = { Text("Add ElevenLabs key") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                visualTransformation = PasswordVisualTransformation()
+            )
+            Button(onClick = { vm.addElevenLabsKey(newElKey); newElKey = "" }, enabled = newElKey.isNotBlank()) {
+                Text("Add")
+            }
+        }
         OutlinedTextField(
             value = settings.voiceId,
             onValueChange = vm::setVoiceId,
@@ -406,6 +514,17 @@ private fun VoiceTab(
         if (!voiceMessage.isNullOrBlank()) {
             Text(voiceMessage, color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
         }
+    }
+
+    SectionCard("Groq speech-to-text", "Groq Whisper is used as primary STT when a Groq key is configured; otherwise the device recognizer is used.") {
+        OutlinedTextField(
+            value = groqSttModel,
+            onValueChange = vm::setGroqSttModel,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Whisper model ID") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp)
+        )
     }
 
     SectionCard("Playback options", "Voice never blocks the chat. If one engine fails, Inaya keeps talking.") {
@@ -656,4 +775,10 @@ private fun SliderRow(
             valueRange = range
         )
     }
+}
+
+private fun maskKey(key: String): String {
+    val t = key.trim()
+    if (t.length <= 4) return "••••"
+    return "••••" + t.takeLast(4)
 }

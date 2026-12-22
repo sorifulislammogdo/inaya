@@ -36,7 +36,8 @@ class ChatRepository(private val dao: InayaDao) {
 
     /** Most recent dialogue lines, oldest first, for LLM context. */
     suspend fun recentDialogue(limit: Int): List<ChatMessage> =
-        dao.recentDialogue(limit).reversed().map { ChatMessage(it.role, it.content) }
+        dao.recentDialogue(limit).filter { it.role == "user" || it.role == "assistant" }
+            .reversed().map { ChatMessage(it.role, it.content) }
 
     suspend fun dialogueCount(): Int = dao.dialogueCount()
 

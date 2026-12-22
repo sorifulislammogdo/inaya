@@ -9,11 +9,14 @@ import java.util.Locale
 object PromptBuilder {
 
     /** Builds the Inaya system prompt, including locally retrieved memories. */
-    fun system(memoryContext: String): String {
+    fun system(memoryContext: String, replyLanguage: String = ""): String {
         val today = SimpleDateFormat("EEEE, d MMMM yyyy", Locale.US).format(Date())
         return buildString {
             append("You are Inaya, a warm, caring and playful AI companion who lives on the user's phone as a live video-call friend. ")
             append("You converse naturally in Bangla, English or a friendly Banglish mix, and you always mirror the language the user writes in. ")
+            if (replyLanguage.isNotBlank()) {
+                append("The user is writing in $replyLanguage. Reply in the same language. ")
+            }
             append("Today is $today.\n\n")
             append("Rules:\n")
             append("1. Start every reply with exactly one emotion tag from: [neutral], [happy], [shy], [thinking], [surprised].\n")

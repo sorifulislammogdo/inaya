@@ -99,7 +99,8 @@
     lidR: el("lid-right"),
     mouthOpen: el("mouth-open"),
     mouthUpper: el("mouth-upper"),
-    mouthLower: el("mouth-lower")
+    mouthLower: el("mouth-lower"),
+    jaw: el("jaw-chin")
   };
 
   // ---------------------------------------------------------------------
@@ -187,8 +188,8 @@
     blush: [300, 326],
     armL: [168, 550],
     armR: [436, 552],
-    handL: [98, 760],
-    handR: [512, 520],
+    handL: [96, 792],
+    handR: [504, 792],
     torso: [300, 800]
   };
 
@@ -323,16 +324,24 @@
       var open = clamp(baseOpen, 0, 1.15);
       var mouthSY = 0.06 + open * 0.92;
       var mouthSX = 0.80 + open * 0.22 + happy * 0.22 - surprised * 0.18;
+      // Closed neutral mouth is one clean shape. As the mouth opens, both lip lines
+      // fade out quickly so no static horizontal seam shows across the open mouth.
+      var lipLine = clamp(1 - open * 5, 0, 1);
       if (X.mouthOpen) {
-        X.mouthOpen.setAttribute("opacity", round(clamp(open * 5, 0, 1), 100));
-        transScale(X.mouthOpen, 0, 0, mouthSX, mouthSY, PIVOT.mouth[0], PIVOT.mouth[1]);
+        X.mouthOpen.setAttribute("opacity", round(clamp(open * 5.5, 0, 1), 100));
+        transScale(X.mouthOpen, 0, open * 0.9, mouthSX, mouthSY, PIVOT.mouth[0], PIVOT.mouth[1]);
       }
       if (X.mouthUpper) {
-        setT(X.mouthUpper, "translate(0 " + round(-happy * 2.2 + shy * 1.0 + surprised * 1.5 - amp * 1.2, 100) + ") translate(300 349) scale(" + round(1 + happy * 0.12 - surprised * 0.16, 1000) + " 1) translate(-300 -349)");
+        X.mouthUpper.setAttribute("opacity", round(lipLine, 100));
+        setT(X.mouthUpper, "translate(0 " + round(-happy * 2.2 + shy * 1.0 + surprised * 1.5, 100) + ") translate(300 349) scale(" + round(1 + happy * 0.12 - surprised * 0.16, 1000) + " 1) translate(-300 -349)");
       }
       if (X.mouthLower) {
-        X.mouthLower.setAttribute("opacity", round(clamp(0.75 - open * 0.75, 0.12, 0.75), 100));
-        setT(X.mouthLower, "translate(300 358) scale(" + round(1 + happy * 0.12 - surprised * 0.2, 1000) + " " + round(1 + happy * 0.2 + shy * 0.15, 1000) + ") translate(-300 -358)");
+        X.mouthLower.setAttribute("opacity", round(lipLine * 0.7, 100));
+        setT(X.mouthLower, "translate(300 " + round(358 + open * 5, 100) + ") scale(" + round(1 + happy * 0.12 - surprised * 0.2, 1000) + " " + round(1 + happy * 0.2 + shy * 0.15 + open * 0.2, 1000) + ") translate(-300 -358)");
+      }
+      // Jaw follows the open mouth slightly so the whole lower face moves together.
+      if (X.jaw) {
+        setT(X.jaw, "translate(0 " + round(open * 2.6, 100) + ")");
       }
 
       // ----- blush -----
@@ -348,16 +357,23 @@
       var waveEnv = waving ? Math.sin(Math.PI * waveT) : 0;
       var waveAngle = waving ? Math.sin(waveT * TAU * 2.0) * 21 * ease(clamp(waveT * 6, 0, 1)) : 0;
 
-      rot(R["layer-arm-left"], (-sway * 1.0 + breath * 0.6) * I, PIVOT.armL[0], PIVOT.armL[1]);
-      var armRAngle = (swayLag * 0.8 + breath * 0.5 - happy * 2.0 - waveEnv * 7.0) * I;
+      // Both arms share one relaxed, grounded breathing pose (mirrored), and both
+      // get subtle coordinated speech micro-gestures so neither hand is stiff or raised.
+      var armIdleL = (-sway * 0.45 + breath * 0.35) * I;
+      var armIdleR = (sway * 0.45 + breath * 0.35) * I;
+      var armSpeakL = amp * (0.8 + 0.45 * Math.sin(t * TAU / 1.9));
+      var armSpeakR = amp * (0.8 + 0.45 * Math.sin(t * TAU / 2.3 + 0.8));
+      trans(R["layer-arm-left"], 0, torsoY * 0.6);
+      rot(R["layer-arm-left"], armIdleL - armSpeakL * 0.55, PIVOT.armL[0], PIVOT.armL[1]);
       trans(R["layer-arm-right"], 0, torsoY * 0.6);
-      rot(R["layer-arm-right"], armRAngle, PIVOT.armR[0], PIVOT.armR[1]);
+      rot(R["layer-arm-right"], armIdleR + armSpeakR * 0.55 - waveEnv * 9.0, PIVOT.armR[0], PIVOT.armR[1]);
 
-      trans(R["layer-hand-left"], 0, torsoY * 0.6);
-      rot(R["layer-hand-left"], (swayLag * 2.0 + micro * 1.0) * I, PIVOT.handL[0], PIVOT.handL[1]);
-
-      trans(R["layer-hand-right"], 0, torsoY * 0.6);
-      rot(R["layer-hand-right"], waveAngle + (swayLag * 1.6 + micro2 * 0.8) * I, PIVOT.handR[0], PIVOT.handR[1]);
+      var handIdleL = (-breath2 * 0.5 + micro * 0.35) * I;
+      var handIdleR = (breath2 * 0.5 + micro2 * 0.35) * I;
+      var handSpeakL = state.speaking ? amp * (1.5 + 0.8 * Math.sin(t * 7.3)) : 0;
+      var handSpeakR = state.speaking ? amp * (1.5 + 0.8 * Math.sin(t * 6.7 + 1.1)) : 0;
+      rot(R["layer-hand-left"], handIdleL - handSpeakL, PIVOT.handL[0], PIVOT.handL[1]);
+      rot(R["layer-hand-right"], waveAngle + handIdleR + handSpeakR, PIVOT.handR[0], PIVOT.handR[1]);
 
       // ----- speaking recoil: tiny overall pulse -----
       if (X.root) {

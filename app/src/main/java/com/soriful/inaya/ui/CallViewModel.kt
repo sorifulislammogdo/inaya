@@ -10,6 +10,8 @@ import com.soriful.inaya.data.db.MessageEntity
 import com.soriful.inaya.data.ReplyParser
 import com.soriful.inaya.llm.LlmException
 import com.soriful.inaya.llm.PromptBuilder
+import android.media.MediaRecorder
+import com.soriful.inaya.voice.GroqStt
 import com.soriful.inaya.voice.TtsManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +30,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     private val chatRepo = container.chatRepository
     private val memoryRepo = container.memoryRepository
     private val tts = container.ttsManager
+    private val groqStt = GroqStt(getApplication(), settingsRepo, container.client)
+    var onGoogleSttFallback: (() -> Unit)? = null
 
     val avatar = AvatarController()
 
@@ -44,16 +48,22 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         val thinking: Boolean = false,
         val emotion: String = "neutral",
         val listening: Boolean = false,
+        val recording: Boolean = false,
         val muted: Boolean = false,
         val memoryCount: Int = 0,
         val provider: String? = null,
-        val banner: String? = null
+        val banner: String? = null,
+        val lastUserText: String? = null,
+        val retryable: Boolean = false,
+        val lastLanguage: String = if (java.util.Locale.getDefault().language == "bn") "bn" else "en"
     )
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var ttsJob: Job? = null
+    private var recorder: MediaRecorder? = null
+    private var recordingFile: java.io.File? = null
     private var bannerJob: Job? = null
     @Volatile
     private var avatarSpeaking = false
@@ -72,6 +82,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 refreshStatus()
             }
         }
+        tts.onQuotaExhausted = { showBanner("ElevenLabs quota reached; using local voice.") }
         viewModelScope.launch {
             chatRepo.messages.collect { list -> _state.update { it.copy(messages = list) } }
         }
@@ -134,9 +145,89 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         refreshStatus()
     }
 
+    fun groqSttAvailable(): Boolean = groqStt.isAvailable()
+
+    fun sttLocale(): java.util.Locale {
+        return if (_state.value.lastLanguage == "bn") java.util.Locale("bn", "BD") else java.util.Locale.US
+    }
+
+    /** Starts recording audio for Groq STT. Returns false if recording could not start. */
+    fun startRecording(): Boolean {
+        if (_state.value.recording) return false
+        return try {
+            val file = java.io.File(getApplication<Application>().cacheDir, "stt_${System.currentTimeMillis()}.m4a")
+            recordingFile = file
+            val mr = MediaRecorder()
+            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mr.setOutputFile(file.absolutePath)
+            mr.prepare()
+            mr.start()
+            recorder = mr
+            _state.update { it.copy(recording = true, listening = true) }
+            avatar.setListening(true)
+            refreshStatus()
+            true
+        } catch (t: Throwable) {
+            runCatching { recorder?.release() }
+            recorder = null
+            recordingFile = null
+            false
+        }
+    }
+
+    /** Stops recording and transcribes via Groq, then sends the result. Falls back notice on failure. */
+    fun stopRecordingAndTranscribe() {
+        val mr = recorder
+        val file = recordingFile
+        recorder = null
+        recordingFile = null
+        runCatching { mr?.stop() }
+        runCatching { mr?.release() }
+        _state.update { it.copy(recording = false) }
+        avatar.setListening(false)
+        refreshStatus()
+        if (file == null || !file.exists() || file.length() <= 0L) {
+            _state.update { it.copy(listening = false) }
+            showBanner("No audio captured. Try again.")
+            return
+        }
+        viewModelScope.launch {
+            val transcript = groqStt.transcribe(file, if (_state.value.lastLanguage == "bn") "bn" else "en")
+            runCatching { file.delete() }
+            _state.update { it.copy(listening = false) }
+            refreshStatus()
+            if (transcript.isNullOrBlank()) {
+                showBanner("Groq STT failed. Falling back to device speech recognition.")
+                onGoogleSttFallback?.invoke()
+            } else {
+                sendMessage(transcript)
+            }
+        }
+    }
+
+    fun cancelRecording() {
+        val mr = recorder
+        val file = recordingFile
+        recorder = null
+        recordingFile = null
+        runCatching { mr?.stop() }
+        runCatching { mr?.release() }
+        runCatching { file?.delete() }
+        _state.update { it.copy(recording = false, listening = false) }
+        avatar.setListening(false)
+        refreshStatus()
+    }
+
     fun onVoiceResult(text: String) {
         setListening(false)
         sendMessage(text)
+    }
+
+    fun retryLast() {
+        val t = _state.value.lastUserText
+        if (!t.isNullOrBlank()) sendMessage(t)
     }
 
     /** Main chat entry point: user text or voice transcript. */
@@ -151,13 +242,14 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             showBanner("Message is too long. Please shorten it.")
             return
         }
+        val language = if (text.any { it.code in 0x0980..0x09FF }) "bn" else "en"
         // Stop any reply that is still being spoken.
         ttsJob?.cancel()
         tts.stop()
         avatarSpeaking = false
         avatar.setSpeaking(false)
 
-        _state.update { it.copy(thinking = true, banner = null, listening = false, emotion = "thinking") }
+        _state.update { it.copy(thinking = true, banner = null, listening = false, emotion = "thinking", lastUserText = text, retryable = false, lastLanguage = language) }
         avatar.setListening(false)
         avatar.setEmotion("thinking")
         refreshStatus()
@@ -172,10 +264,17 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 val memoryContext = withContext(Dispatchers.IO) {
                     runCatching { memoryRepo.buildContext(text) }.getOrDefault("")
                 }
-                val system = PromptBuilder.system(memoryContext)
+                val system = PromptBuilder.system(memoryContext, if (language == "bn") "Bangla" else "English")
                 val reply = container.llmEngine.generate(system, history, text)
-                val (emotion, spokenWithTags) = ReplyParser.splitEmotion(reply.text)
-                val displayText = ReplyParser.stripTags(spokenWithTags).ifEmpty { spokenWithTags.trim() }
+                val rawReply = reply.text.trim()
+                if (rawReply.isBlank() || rawReply.equals("null", ignoreCase = true) || rawReply.equals("undefined", ignoreCase = true)) {
+                    throw LlmException("Inaya did not send a reply. Please try again.")
+                }
+                val (emotion, spokenWithTags) = ReplyParser.splitEmotion(rawReply)
+                val displayText = ReplyParser.stripTags(spokenWithTags).trim().ifEmpty { spokenWithTags.trim() }
+                if (displayText.isBlank() || displayText.equals("null", ignoreCase = true) || displayText.equals("undefined", ignoreCase = true)) {
+                    throw LlmException("Inaya did not send a reply. Please try again.")
+                }
                 withContext(Dispatchers.IO) {
                     chatRepo.addMessage("assistant", displayText, emotion, reply.provider, reply.model)
                 }
@@ -183,7 +282,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         thinking = false,
                         emotion = emotion,
-                        provider = "${reply.provider} · ${reply.model}"
+                        provider = "${reply.provider} · ${reply.model}",
+                        retryable = false
                     )
                 }
                 avatar.setEmotion(emotion)
@@ -194,11 +294,13 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val message = (e as? LlmException)?.message ?: e.message ?: "Something went wrong."
-                withContext(Dispatchers.IO) { runCatching { chatRepo.addMessage("error", message) } }
-                _state.update { it.copy(thinking = false, emotion = "neutral") }
+                val message = (e as? LlmException)?.message ?: e.message ?: "Something went wrong. Please try again."
+                val clean = if (message.isBlank() || message.equals("null", ignoreCase = true) || message.equals("undefined", ignoreCase = true)) "Something went wrong. Please try again." else message
+                withContext(Dispatchers.IO) { runCatching { chatRepo.addMessage("error", clean) } }
+                _state.update { it.copy(thinking = false, emotion = "neutral", retryable = true) }
                 avatar.setEmotion("neutral")
                 refreshStatus()
+                showBanner(clean)
             }
         }
     }

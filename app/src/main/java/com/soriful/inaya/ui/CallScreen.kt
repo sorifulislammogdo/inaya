@@ -66,6 +66,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -120,15 +121,15 @@ fun CallRoute(
         }
     }
 
-    fun launchSpeech() {
+    fun launchGoogleSpeech() {
         vm.setListening(true)
-        val locale = Locale.getDefault()
+        val locale = vm.sttLocale()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Inaya…")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, if (locale.language == "bn") "ইনায়ার সাথে কথা বলুন…" else "Speak to Inaya…")
         }
         try {
             speechLauncher.launch(intent)
@@ -138,19 +139,37 @@ fun CallRoute(
         }
     }
 
+    vm.onGoogleSttFallback = { launchGoogleSpeech() }
+
+    fun startGroqRecording() {
+        val ok = vm.startRecording()
+        if (!ok) {
+            vm.showBanner("Could not start recording. Falling back to device speech recognition.")
+            launchGoogleSpeech()
+        }
+    }
+
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) launchSpeech() else vm.showBanner("Microphone permission is needed for voice input.")
+        if (granted) {
+            if (vm.groqSttAvailable()) startGroqRecording() else launchGoogleSpeech()
+        } else vm.showBanner("Microphone permission is needed for voice input.")
     }
 
     fun onMicClick() {
-        if (state.listening) return
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        if (intent.resolveActivity(context.packageManager) == null) {
-            vm.showBanner("Speech recognition is not available on this device.")
+        if (state.listening || state.recording) return
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            permLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (granted) launchSpeech() else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        if (vm.groqSttAvailable()) startGroqRecording() else {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            if (intent.resolveActivity(context.packageManager) == null) {
+                vm.showBanner("Speech recognition is not available on this device.")
+                return
+            }
+            launchGoogleSpeech()
+        }
     }
 
     CallScreen(
@@ -166,10 +185,13 @@ fun CallRoute(
             }
         },
         onMicClick = ::onMicClick,
+        onStopRecording = vm::stopRecordingAndTranscribe,
+        onCancelRecording = vm::cancelRecording,
         onToggleMute = vm::toggleMute,
         onOpenSettings = onOpenSettings,
         onOpenMemories = onOpenMemories,
-        onDismissBanner = vm::clearBanner
+        onDismissBanner = vm::clearBanner,
+        onRetry = vm::retryLast
     )
 }
 
@@ -181,10 +203,13 @@ private fun CallScreen(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onMicClick: () -> Unit,
+    onStopRecording: () -> Unit = {},
+    onCancelRecording: () -> Unit = {},
     onToggleMute: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenMemories: () -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -223,6 +248,25 @@ private fun CallScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StatusPill(state)
+                // Only show the memory badge when memories exist; no "0 memories" pill.
+                if (state.memoryCount > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    GlassPill(onClick = onOpenMemories) {
+                        Icon(
+                            imageVector = Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            tint = InayaPeachSoft,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (state.memoryCount == 1) "1 memory" else "${state.memoryCount} memories",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
                 Spacer(Modifier.weight(1f))
                 GlassIconButton(
                     icon = if (state.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
@@ -239,29 +283,6 @@ private fun CallScreen(
                 )
             }
 
-            // Memory indicator + live caption of what Inaya is doing.
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GlassPill(onClick = onOpenMemories) {
-                    Icon(
-                        imageVector = Icons.Rounded.Psychology,
-                        contentDescription = null,
-                        tint = InayaPeachSoft,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (state.memoryCount == 1) "1 memory" else "${state.memoryCount} memories",
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
         }
 
         // ---------- Bottom ~32%: chat + subtitles + input ----------
@@ -271,7 +292,10 @@ private fun CallScreen(
             onInputChange = onInputChange,
             onSend = onSend,
             onMicClick = onMicClick,
+            onStopRecording = onStopRecording,
+            onCancelRecording = onCancelRecording,
             onDismissBanner = onDismissBanner,
+            onRetry = onRetry,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(0.32f)
@@ -450,7 +474,10 @@ private fun ChatPanel(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onMicClick: () -> Unit,
+    onStopRecording: () -> Unit = {},
+    onCancelRecording: () -> Unit = {},
     onDismissBanner: () -> Unit,
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -482,7 +509,7 @@ private fun ChatPanel(
                 if (state.thinking) {
                     item(key = "typing") { TypingIndicator() }
                 }
-                items(items = state.messages.asReversed(), key = { it.id }) { msg ->
+                items(items = state.messages.asReversed().filter { isRenderableMessage(it) }, key = { it.id }) { msg ->
                     MessageBubble(msg)
                 }
                 if (state.messages.isEmpty() && !state.thinking) {
@@ -508,6 +535,11 @@ private fun ChatPanel(
                             fontSize = 12.sp,
                             modifier = Modifier.weight(1f)
                         )
+                        if (state.retryable) {
+                            TextButton(onClick = onRetry, modifier = Modifier.padding(end = 2.dp)) {
+                                Text("Retry", color = InayaPeachSoft, fontSize = 12.sp)
+                            }
+                        }
                         IconButton(onClick = onDismissBanner, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = InayaPeachSoft, modifier = Modifier.size(16.dp))
                         }
@@ -515,6 +547,12 @@ private fun ChatPanel(
                 }
             }
 
+            if (state.recording) {
+                RecordingBar(
+                    onStop = onStopRecording,
+                    onCancel = onCancelRecording
+                )
+            }
             InputRow(
                 input = input,
                 onInputChange = onInputChange,
@@ -620,6 +658,7 @@ private fun InputRow(
 
 @Composable
 private fun MessageBubble(msg: MessageEntity) {
+    if (!isRenderableMessage(msg)) return
     when (msg.role) {
         "user" -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Surface(
@@ -630,7 +669,7 @@ private fun MessageBubble(msg: MessageEntity) {
             ) {
                 Text(
                     text = msg.content,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -646,7 +685,7 @@ private fun MessageBubble(msg: MessageEntity) {
             ) {
                 Text(
                     text = msg.content,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -669,6 +708,25 @@ private fun MessageBubble(msg: MessageEntity) {
 }
 
 @Composable
+private fun RecordingBar(onStop: () -> Unit, onCancel: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF3A1E1E))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color(0xFFE87A7A), strokeWidth = 2.dp)
+        Spacer(Modifier.width(8.dp))
+        Text("Listening…", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = onStop) { Text("Stop", color = Color(0xFFE87A7A), fontSize = 12.sp) }
+        TextButton(onClick = onCancel) { Text("Cancel", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp) }
+    }
+}
+
+@Composable
 private fun TypingIndicator() {
     Row(
         modifier = Modifier
@@ -683,7 +741,7 @@ private fun TypingIndicator() {
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            text = "Inaya is typing…",
+            text = "Thinking…",
             color = InayaOnSurfaceDim,
             fontSize = 12.sp
         )
@@ -714,3 +772,18 @@ private fun EmptyChatHint() {
     }
 }
 
+
+private fun isRenderableMessage(msg: com.soriful.inaya.data.db.MessageEntity): Boolean {
+    val content = msg.content.trim()
+    if (content.isEmpty()) return false
+    val lower = content.lowercase()
+    if (lower == "null" || lower == "undefined" || lower == "none") return false
+    if (content.startsWith("{") && content.endsWith("}")) {
+        // drop empty JSON object strings
+        if (content == "{}" || content == "null" ) return false
+    }
+    if (content.startsWith("[") && content.endsWith("]")) {
+        if (content == "[]" ) return false
+    }
+    return true
+}

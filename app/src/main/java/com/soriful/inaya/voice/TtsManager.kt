@@ -45,6 +45,7 @@ class TtsManager(
     }
 
     var listener: Listener? = null
+    var onQuotaExhausted: (() -> Unit)? = null
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -67,7 +68,9 @@ class TtsManager(
                 if (status == TextToSpeech.SUCCESS) {
                     try {
                         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) {}
+                            override fun onStart(utteranceId: String?) {
+                                listener?.onSpeakingChange(true)
+                            }
                             override fun onDone(utteranceId: String?) {
                                 utteranceDone?.complete(Unit)
                             }
@@ -103,14 +106,35 @@ class TtsManager(
     suspend fun speak(spokenTextWithTags: String, emotion: String?) {
         val s = settings.value
         if (s.muted) return
-        val plain = ReplyParser.stripTags(spokenTextWithTags)
-        if (plain.isBlank()) return
-        listener?.onSpeakingChange(true)
+        val plain = ReplyParser.stripTags(spokenTextWithTags).trim()
+        if (plain.isBlank() || plain.equals("null", ignoreCase = true) || plain.equals("undefined", ignoreCase = true)) return
+        // Speaking/lip-sync starts only when real playback starts (see playFile / onStart).
         try {
             var spoken = false
-            val elevenKey = settings.getSecret(SettingsRepository.KEY_ELEVENLABS).trim()
-            if (elevenKey.isNotEmpty() && s.voiceId.isNotBlank()) {
-                spoken = runCatching { tryElevenLabs(elevenKey, plain, spokenTextWithTags, s) }.getOrDefault(false)
+            val elevenKeys = settings.enabledElevenLabsKeys().ifEmpty {
+                listOf(settings.getSecret(SettingsRepository.KEY_ELEVENLABS).trim()).filter { it.isNotEmpty() }
+            }
+            if (elevenKeys.isNotEmpty() && s.voiceId.isNotBlank()) {
+                val remaining = settings.elevenLabsQuotaRemaining()
+                if (remaining < plain.length) {
+                    onQuotaExhausted?.invoke()
+                    spoken = false
+                } else {
+                    var quotaFailures = 0
+                    for (ek in elevenKeys) {
+                        val res = runCatching { tryElevenLabs(ek, plain, spokenTextWithTags, s) }
+                            .getOrElse { SynthResult.Failed(it.message ?: "error") }
+                        if (res is SynthResult.Ok) {
+                            spoken = true
+                            settings.addElevenLabsUsage(plain.length)
+                            break
+                        }
+                        if (res is SynthResult.QuotaExhausted) quotaFailures++
+                    }
+                    if (!spoken && quotaFailures > 0 && quotaFailures >= elevenKeys.size) {
+                        onQuotaExhausted?.invoke()
+                    }
+                }
             }
             if (!spoken && s.localTtsFallback) {
                 runCatching { speakLocal(plain, emotion) }
@@ -138,6 +162,7 @@ class TtsManager(
     private sealed class SynthResult {
         object Ok : SynthResult()
         object TagRejected : SynthResult()
+        object QuotaExhausted : SynthResult()
         data class Failed(val reason: String) : SynthResult()
     }
 
@@ -146,7 +171,7 @@ class TtsManager(
         plainText: String,
         taggedText: String,
         s: AppSettings
-    ): Boolean {
+    ): SynthResult {
         val dir = File(appContext.cacheDir, "tts").apply { mkdirs() }
         val file = File(dir, "inaya_${System.currentTimeMillis()}.mp3")
         val modelId = s.voiceModel.trim().ifEmpty { "eleven_v4" }
@@ -154,6 +179,10 @@ class TtsManager(
 
         var result = withContext(Dispatchers.IO) {
             requestTts(apiKey, s.voiceId.trim(), modelId, if (useTags) taggedText else plainText, file)
+        }
+        if (result is SynthResult.QuotaExhausted) {
+            runCatching { file.delete() }
+            return result
         }
         if (result is SynthResult.TagRejected) {
             // ElevenLabs rejected the inline tags: retry once with plain text.
@@ -164,10 +193,10 @@ class TtsManager(
         }
         if (result !is SynthResult.Ok || !file.exists() || file.length() <= 0L) {
             runCatching { file.delete() }
-            return false
+            return result as? SynthResult.Failed ?: SynthResult.Failed("empty audio")
         }
         val envelope = withContext(Dispatchers.IO) { PcmEnvelope.compute(file) }
-        return playFile(file, envelope)
+        return if (playFile(file, envelope)) SynthResult.Ok else SynthResult.Failed("playback failed")
     }
 
     private fun requestTts(apiKey: String, voiceId: String, modelId: String, text: String, outFile: File): SynthResult {
@@ -200,6 +229,12 @@ class TtsManager(
                     return SynthResult.Ok
                 }
                 val errorBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                if (resp.code == 401 || resp.code == 402 || resp.code == 403 || resp.code == 429) {
+                    val lower = errorBody.lowercase()
+                    if (lower.contains("quota") || lower.contains("limit") || lower.contains("credit") || resp.code == 402) {
+                        return SynthResult.QuotaExhausted
+                    }
+                }
                 if ((resp.code == 400 || resp.code == 422) && text.contains('[')) {
                     return SynthResult.TagRejected
                 }
@@ -224,12 +259,16 @@ class TtsManager(
                 }
                 mp.prepare()
                 mp.start()
+                // Gate lip-sync on actual playback start.
+                listener?.onSpeakingChange(true)
             } catch (t: Throwable) {
                 done.complete(false)
                 return false
             }
             val duration = runCatching { mp.duration }.getOrDefault(1).coerceAtLeast(1).toLong()
             val ampJob = CoroutineScope(Dispatchers.Default).launch {
+                // Buffer/offset compensation: hold the mouth closed until audio is audible.
+                delay(PLAYBACK_OFFSET_MS)
                 val start = SystemClock.elapsedRealtime()
                 while (isActive && !done.isCompleted) {
                     val elapsed = SystemClock.elapsedRealtime() - start
@@ -298,8 +337,9 @@ class TtsManager(
                 .onFailure { done.complete(Unit) }
         }
         if (!done.isCompleted) {
-            val start = SystemClock.elapsedRealtime()
             val ampJob = CoroutineScope(Dispatchers.Default).launch {
+                delay(PLAYBACK_OFFSET_MS)
+                val start = SystemClock.elapsedRealtime()
                 var idx = 0
                 while (isActive && !done.isCompleted) {
                     listener?.onAmplitude(syntheticLevel(SystemClock.elapsedRealtime() - start, idx++))
@@ -322,6 +362,7 @@ class TtsManager(
     }
 
     companion object {
+        private const val PLAYBACK_OFFSET_MS = 90L
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 }
