@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.soriful.inaya.config.QuotaThresholds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +23,10 @@ class SettingsRepository(context: Context) {
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
     val value: AppSettings get() = _settings.value
+
+    /** Optional quota thresholds from remote config. Defaults apply when unset. */
+    @Volatile
+    var quotaProvider: () -> QuotaThresholds = { QuotaThresholds() }
 
     private fun openSecrets(): SharedPreferences {
         return try {
@@ -118,7 +123,8 @@ class SettingsRepository(context: Context) {
         setModelList(provider, modelList(provider).filter { it != model })
     }
 
-    // ----- ElevenLabs quota tracking (10,000 chars/month) -----
+    // ----- ElevenLabs quota tracking (10,000 chars/month by default) -----
+    fun quotaThresholds(): QuotaThresholds = runCatching { quotaProvider() }.getOrElse { QuotaThresholds() }
     fun elevenLabsUsage(): Pair<String, Int> {
         val month = currentMonthKey()
         val storedMonth = prefs.getString("el_month", "") ?: ""
@@ -134,7 +140,9 @@ class SettingsRepository(context: Context) {
         prefs.edit().putString("el_month", month).putInt("el_used", used + chars.coerceAtLeast(0)).apply()
     }
 
-    fun elevenLabsQuotaRemaining(budget: Int = 10000): Int {
+    fun elevenLabsQuotaRemaining(): Int = elevenLabsQuotaRemaining(quotaThresholds().elevenLabsMonthlyChars)
+
+    fun elevenLabsQuotaRemaining(budget: Int): Int {
         val (_, used) = elevenLabsUsage()
         return (budget - used).coerceAtLeast(0)
     }
@@ -167,7 +175,8 @@ class SettingsRepository(context: Context) {
             lowMotion = prefs.getBoolean("low_motion", d.lowMotion),
             muted = prefs.getBoolean("muted", d.muted),
             proactiveEnabled = prefs.getBoolean("proactive_enabled", d.proactiveEnabled),
-            proactiveIdleSeconds = prefs.getInt("proactive_idle_seconds", d.proactiveIdleSeconds)
+            proactiveIdleSeconds = prefs.getInt("proactive_idle_seconds", d.proactiveIdleSeconds),
+            promptProfileId = prefs.getString("prompt_profile_id", d.promptProfileId) ?: d.promptProfileId
         )
     }
 
@@ -208,6 +217,11 @@ class SettingsRepository(context: Context) {
         val v = seconds.coerceIn(15, 900)
         prefs.edit().putInt("proactive_idle_seconds", v).apply()
         mutate { it.copy(proactiveIdleSeconds = v) }
+    }
+    fun setPromptProfileId(id: String) {
+        val v = id.trim().take(40)
+        prefs.edit().putString("prompt_profile_id", v).apply()
+        mutate { it.copy(promptProfileId = v) }
     }
 
     /** Last time the app-open greeting was shown, for the cross-launch cooldown. */

@@ -267,7 +267,12 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { memoryRepo.buildContext(query) }.getOrDefault("")
         }
         val system = PromptBuilder.proactiveSystem(
-            baseSystem = PromptBuilder.system(memoryContext, replyLanguage, currentContextProfile().promptHint),
+            baseSystem = PromptBuilder.system(
+                memoryContext,
+                replyLanguage,
+                currentContextProfile().promptHint,
+                container.remoteConfig.profileFor(settingsRepo.value.promptProfileId)
+            ),
             kind = kind,
             avoid = avoid,
             replyLanguage = replyLanguage
@@ -314,7 +319,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         if (!isValidProactive(plain)) return
         val remaining = settingsRepo.elevenLabsQuotaRemaining()
         // Keep a small reserve so proactive lines never drain the monthly quota.
-        val allowElevenLabs = remaining > plain.length + PROACTIVE_QUOTA_RESERVE
+        val allowElevenLabs = remaining > plain.length + settingsRepo.quotaThresholds().elevenLabsReserve
         ttsJob?.cancel()
         ttsJob = viewModelScope.launch {
             try {
@@ -575,7 +580,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 val system = PromptBuilder.system(
                     memoryContext,
                     if (language == "bn") "Bangla" else "English",
-                    currentContextProfile().promptHint
+                    currentContextProfile().promptHint,
+                    container.remoteConfig.profileFor(settingsRepo.value.promptProfileId)
                 )
                 val reply = container.llmEngine.generate(system, history, text)
                 val rawReply = reply.text.trim()
@@ -698,7 +704,6 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         private const val MIN_PROACTIVE_GAP_MS = 30_000L
         private const val OPEN_GREETING_DELAY_MS = 1500L
         private const val OPEN_GREETING_COOLDOWN_MS = 4 * 60 * 60 * 1000L
-        private const val PROACTIVE_QUOTA_RESERVE = 400
 
         private val GREETING_FALLBACK_EN = listOf(
             "[happy] Hi! How is your day going so far?",

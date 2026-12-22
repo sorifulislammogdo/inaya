@@ -3,6 +3,7 @@
 package com.soriful.inaya.llm
 
 import android.os.SystemClock
+import com.soriful.inaya.config.RemoteConfigManager
 import com.soriful.inaya.data.ChatMessage
 import com.soriful.inaya.data.LlmProvider
 import com.soriful.inaya.data.LlmReply
@@ -32,7 +33,11 @@ private class HttpFailure(val code: Int, val detail: String) : Exception("HTTP $
  * Auto mode uses the last healthy provider first, then other configured providers,
  * and fails over on 429 / timeout / network / auth errors.
  */
-class LlmEngine(private val settings: SettingsRepository, private val client: OkHttpClient) {
+class LlmEngine(
+    private val settings: SettingsRepository,
+    private val client: OkHttpClient,
+    private val remoteConfig: RemoteConfigManager? = null
+) {
 
     data class Candidate(val provider: LlmProvider, val model: String, val apiKey: String) {
         val key: String get() = "${provider.id}:$model:${apiKey.take(6)}"
@@ -74,6 +79,7 @@ class LlmEngine(private val settings: SettingsRepository, private val client: Ok
             val models = LinkedHashSet<String>()
             models.add(s.modelFor(p))
             settings.modelList(p).forEach { if (it.isNotBlank()) models.add(it.trim()) }
+            remoteConfig?.modelsFor(p).orEmpty().forEach { if (it.isNotBlank()) models.add(it.trim()) }
             for (m in models) {
                 for (k in keys) {
                     if (ordered.none { it.provider == p && it.apiKey == k && it.model == m }) {

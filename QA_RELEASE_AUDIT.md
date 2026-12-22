@@ -1,5 +1,21 @@
 # Inaya Android — QA Build Audit (v1.0.4, versionCode 5)
 
+## Follow-up build: structured memory + remote config (step 4 of 5)
+
+Focused step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier fixes and features stay intact.
+
+- **Structured memory:** memory extraction now saves concise typed facts about language (`language`), preferences (`pref`) and routines (`routine`), plus the existing identity/date/fact/explicit rules, in English, Banglish and Bangla. Pinned memories come first in search ranking and in the LLM prompt context, and pinned facts are included in JSON backup export/import.
+- **Pin/edit/view/delete controls:** Memory Manager now has a Pin/Unpin button and a `pinned` badge on every memory card. Pinned memories stay at the top of the list. View, search, edit and delete remain available for every memory. New categories appear in the edit dialog.
+- **Schema migration:** `memories` gains a `pinned` column. Room version moves 1 → 2 with `AppDatabase.MIGRATION_1_2` (`ALTER TABLE memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`), so existing memories are kept.
+- **Optional remote config:** new `config/RemoteConfigManager` loads a JSON file from an HTTPS URL (off by default in Settings → LLM → Remote config; **Fetch now**, max 64 KB, 15 s timeout, cached offline, auto-refresh if older than 6 h while on). It supplies extra model IDs per provider (added to model chips and the failover list), prompt profiles (optional instructions and reply language preference added to the system prompt, selected by chip), and quota thresholds (`elevenLabsMonthlyChars`, `elevenLabsReserve`) used by the ElevenLabs quota guard and proactive speech reserve. While the switch is off, local presets and defaults apply.
+- **Security:** remote config accepts only `https://` URLs and rejects any field whose name looks like a secret (`api_key`, `secret`, `token`, `password`, `authorization`, `bearer`, `private_key`, `credential`) at any depth. Config body and URL are never logged; status shows only version, counts and time. API keys remain only in `EncryptedSharedPreferences` and are still masked in the UI. No new permissions and no manifest changes.
+- **New files:** `app/src/main/java/com/soriful/inaya/config/RemoteConfig.kt`.
+- **Modified files:** `data/db/Entities.kt` (pinned column), `data/db/InayaDao.kt` (pinned ordering and pinned query), `data/db/AppDatabase.kt` (version 2 + migration), `data/MemoryRepository.kt` (pin, structured extraction, prompt context, backup), `data/Models.kt` (prompt profile setting), `data/SettingsRepository.kt` (quota provider, prompt profile setting), `llm/LlmEngine.kt` (remote models), `llm/PromptBuilder.kt` (prompt profile), `core/AppContainer.kt` (remote config wiring), `ui/CallViewModel.kt` (profile and reserve threshold), `ui/MemoryManager.kt` (pin UI), `ui/SettingsViewModel.kt` (remote config state), `ui/SettingsScreen.kt` (remote config card, remote model chips, About and Memory text), `README.md`.
+- **Build status:** `assembleDebug` PASS, `assembleRelease` PASS, and the CI debug and release verification scripts pass locally (exit 0).
+- **Release APK:** 12,655,067 bytes = 12.66 MB = 12.07 MiB (17,061 bytes larger than the step 3 build). versionCode 5, versionName 1.0.4. Signing v1/v2/v3 verified with the release key `9c2a2258...`; debug key `ce825100...` unchanged.
+- **ABIs/assets unchanged:** `lib/arm64-v8a/libandroidx.graphics.path.so` (10,096), `lib/armeabi-v7a/libandroidx.graphics.path.so` (7,252); 4 assets (`inaya_avatar.svg` 11,673, `rig.html` 20,790, `baseline.prof` 7,651, `baseline.profm` 369); 177 ZIP entries, 46,090,995 bytes uncompressed. `classes*.dex`: 32,447,444 / 9,428,712 / 3,446,900.
+- **Runtime status:** not installed or tested on a phone/emulator (none available here). Phone checks needed for existing-data migration after update, structured fact capture, pin/unpin order and prompt use, remote config fetch/refresh/error handling, remote model failover, prompt profile selection, and remote quota thresholds.
+
 ## Follow-up build: notification & clipboard intelligence (step 3 of 5)
 
 Focused step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier fixes and features stay intact.

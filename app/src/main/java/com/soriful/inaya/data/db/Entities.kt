@@ -15,7 +15,8 @@ data class MemoryEntity(
     val category: String,
     val createdAt: Long,
     val updatedAt: Long,
-    val source: String = "auto"
+    val source: String = "auto",
+    val pinned: Boolean = false
 )
 
 /** A chat message (role: user, assistant or error). */

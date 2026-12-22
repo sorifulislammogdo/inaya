@@ -4,6 +4,7 @@ package com.soriful.inaya.core
 
 import android.app.Application
 import androidx.room.Room
+import com.soriful.inaya.config.RemoteConfigManager
 import com.soriful.inaya.data.ChatRepository
 import com.soriful.inaya.data.MemoryRepository
 import com.soriful.inaya.data.SettingsRepository
@@ -16,11 +17,17 @@ import java.util.concurrent.TimeUnit
 
 /** Manual dependency container shared by all ViewModels. */
 class AppContainer(app: Application) {
-    val settingsRepository: SettingsRepository by lazy { SettingsRepository(app) }
+    val settingsRepository: SettingsRepository by lazy {
+        SettingsRepository(app).also { repo ->
+            repo.quotaProvider = { remoteConfig.thresholds() }
+        }
+    }
     val appProfiles: AppProfiles by lazy { AppProfiles(app) }
 
     val database: AppDatabase by lazy {
-        Room.databaseBuilder(app, AppDatabase::class.java, "inaya.db").build()
+        Room.databaseBuilder(app, AppDatabase::class.java, "inaya.db")
+            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .build()
     }
 
     val memoryRepository: MemoryRepository by lazy { MemoryRepository(database.dao()) }
@@ -36,7 +43,9 @@ class AppContainer(app: Application) {
             .build()
     }
 
-    val llmEngine: LlmEngine by lazy { LlmEngine(settingsRepository, client) }
+    val remoteConfig: RemoteConfigManager by lazy { RemoteConfigManager(app, client) }
+
+    val llmEngine: LlmEngine by lazy { LlmEngine(settingsRepository, client, remoteConfig) }
 
     val ttsManager: TtsManager by lazy { TtsManager(app, settingsRepository, client) }
 }

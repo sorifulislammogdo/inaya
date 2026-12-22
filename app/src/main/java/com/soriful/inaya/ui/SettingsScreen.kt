@@ -80,6 +80,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.soriful.inaya.BuildConfig
 import com.soriful.inaya.R
+import com.soriful.inaya.config.RemoteConfigData
 import com.soriful.inaya.data.AppSettings
 import com.soriful.inaya.data.LLM_PRESETS
 import com.soriful.inaya.data.ProviderKey
@@ -127,6 +128,11 @@ fun SettingsRoute(
     val defaultContextProfile by vm.defaultContextProfile.collectAsState()
     val appRules by vm.appRules.collectAsState()
     val foregroundPackage by ForegroundAppTracker.foregroundPackage.collectAsState()
+    val remoteConfig by vm.remoteConfig.collectAsState()
+    val remoteUrl by vm.remoteUrl.collectAsState()
+    val remoteEnabled by vm.remoteEnabled.collectAsState()
+    val remoteStatus by vm.remoteStatus.collectAsState()
+    val remoteLoading by vm.remoteLoading.collectAsState()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var confirmClear by remember { mutableStateOf(false) }
@@ -185,7 +191,19 @@ fun SettingsRoute(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (tab) {
-                    0 -> LlmTab(settings, keys, keyPools, modelLists, routingTest, vm)
+                    0 -> LlmTab(
+                        settings = settings,
+                        keys = keys,
+                        keyPools = keyPools,
+                        modelLists = modelLists,
+                        routingTest = routingTest,
+                        vm = vm,
+                        remoteConfig = remoteConfig,
+                        remoteUrl = remoteUrl,
+                        remoteEnabled = remoteEnabled,
+                        remoteStatus = remoteStatus,
+                        remoteLoading = remoteLoading
+                    )
                     1 -> VoiceTab(settings, keys, elevenLabsPool, groqSttModel, voiceMessage, modelsLoading, vm)
                     2 -> MemoryTab(
                         memoryCount = memoryCount,
@@ -282,7 +300,12 @@ private fun LlmTab(
     keyPools: Map<com.soriful.inaya.data.LlmProvider, List<com.soriful.inaya.data.ProviderKey>>,
     modelLists: Map<com.soriful.inaya.data.LlmProvider, List<String>>,
     routingTest: SettingsViewModel.RoutingTest,
-    vm: SettingsViewModel
+    vm: SettingsViewModel,
+    remoteConfig: RemoteConfigData,
+    remoteUrl: String,
+    remoteEnabled: Boolean,
+    remoteStatus: String,
+    remoteLoading: Boolean
 ) {
     SectionCard("API keys", "Saved only on this device in encrypted storage. Multiple keys per provider are supported for failover.") {
         // Primary single-key fields kept for quick entry; they seed the key pool.
@@ -380,6 +403,19 @@ private fun LlmTab(
                     }
                 }
             }
+            val remoteModels = if (remoteEnabled) remoteConfig.models[provider].orEmpty() else emptyList()
+            if (remoteModels.isNotEmpty()) {
+                Text("Remote models", color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    remoteModels.forEach { m ->
+                        FilterChip(
+                            selected = settings.modelFor(provider) == m,
+                            onClick = { vm.setModel(provider, m) },
+                            label = { Text(m, fontSize = 11.sp) }
+                        )
+                    }
+                }
+            }
             var newModel by remember(provider) { mutableStateOf("") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -442,6 +478,80 @@ private fun LlmTab(
             }
             else -> Unit
         }
+    }
+
+    SectionCard(
+        "Remote config (optional)",
+        "Load model lists, prompt profiles and quota thresholds from a JSON URL without rebuilding the APK. The file must not contain API keys or other secrets."
+    ) {
+        SwitchRow(
+            title = "Use remote config",
+            subtitle = if (remoteEnabled) "On. Remote models, prompt profiles and quota thresholds apply. Local presets still work." else "Off. Local model presets and quota defaults apply.",
+            checked = remoteEnabled,
+            onChange = vm::setRemoteEnabled
+        )
+        OutlinedTextField(
+            value = remoteUrl,
+            onValueChange = vm::setRemoteUrl,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Config URL (https://…)") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+        )
+        OutlinedButton(
+            onClick = vm::fetchRemoteConfig,
+            enabled = !remoteLoading && remoteEnabled && remoteUrl.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            if (remoteLoading) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = InayaPeach)
+                Spacer(Modifier.width(8.dp))
+                Text("Fetching…")
+            } else {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Fetch now")
+            }
+        }
+        Text(remoteStatus, color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+        if (remoteEnabled) {
+            val profiles = remoteConfig.promptProfiles
+            if (profiles.isNotEmpty()) {
+                Text("Prompt profile", color = InayaOnSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.promptProfileId.isBlank() || profiles.none { it.id == settings.promptProfileId },
+                        onClick = { vm.setPromptProfile("") },
+                        label = { Text("Default") }
+                    )
+                    profiles.forEach { p ->
+                        FilterChip(
+                            selected = settings.promptProfileId == p.id,
+                            onClick = { vm.setPromptProfile(p.id) },
+                            label = { Text(p.label) }
+                        )
+                    }
+                }
+                Text(
+                    "A prompt profile adds optional instructions and a reply language preference to the system prompt.",
+                    color = InayaOnSurfaceDim,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Text(
+                "Quota thresholds: ElevenLabs ${remoteConfig.quota.elevenLabsMonthlyChars} chars/month · proactive reserve ${remoteConfig.quota.elevenLabsReserve} chars",
+                color = InayaOnSurfaceDim,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        Text(
+            "JSON example: {\"version\":1,\"models\":{\"gemini\":[\"gemini-2.5-pro\"]},\"promptProfiles\":[{\"id\":\"concise\",\"label\":\"Concise\",\"instructions\":\"Keep replies short.\",\"replyLanguage\":\"Bangla\"}],\"quota\":{\"elevenLabsMonthlyChars\":12000,\"elevenLabsReserve\":400}}\n" +
+                "Use a public HTTPS URL. Do not put keys or tokens in the URL.",
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 }
 
@@ -626,7 +736,7 @@ private fun MemoryTab(
     onImport: () -> Unit,
     onClearChat: () -> Unit
 ) {
-    SectionCard("Local memory", "Chats and memories live only in the on-device database. Nothing is stored in the cloud.") {
+    SectionCard("Local memory", "Chats and memories live only in the on-device database. Nothing is stored in the cloud. Facts about language, preferences and routines are saved automatically. Open Memory Manager to view, pin, edit or delete any memory.") {
         Text(
             text = "$memoryCount saved memories · $messageCount chat messages",
             color = InayaOnSurface,
@@ -1008,6 +1118,8 @@ private fun AboutTab(
             "• Safe accessibility action runner with kill switch and dry-run/confirmation guardrails\n" +
             "• Multi-step task planner with dry-run preview, retry caps, timeouts and loop abort\n" +
             "• Opt-in notification & clipboard quick actions (summarize, translate, draft reply, link check) with strict OTP/password/banking blocking and per-source allow/block\n" +
+            "• Structured memory: language, preferences and routines; pin, edit or delete any memory in Memory Manager\n" +
+            "• Optional remote JSON config for model lists, prompt profiles and quota thresholds (no secrets allowed)\n" +
             "• Scheduled tasks with target app launch and clear locked/blocked status logs\n" +
             "• Permission & OEM readiness screen\n" +
             "• Encrypted on-device API key storage (EncryptedSharedPreferences)",
@@ -1037,7 +1149,7 @@ private fun AboutTab(
 
     SectionCard("Privacy", null) {
         Text(
-            "Inaya is bring-your-own-key (BYOK). API keys are stored only on this device in encrypted storage. Chats, memories and settings stay in the local database. Data leaves the device only when Inaya calls the AI provider you configured, or when you export a backup yourself. Inaya does not capture your screen or control other apps.",
+            "Inaya is bring-your-own-key (BYOK). API keys are stored only on this device in encrypted storage. Chats, memories and settings stay in the local database. Data leaves the device only when Inaya calls the AI provider you configured, when optional remote config fetches the HTTPS URL you enter, or when you export a backup yourself. Remote config never accepts or logs secrets. Inaya does not capture your screen or control other apps.",
             color = InayaOnSurfaceDim,
             style = MaterialTheme.typography.bodySmall
         )

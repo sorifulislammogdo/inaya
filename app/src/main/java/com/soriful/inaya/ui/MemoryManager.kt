@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -123,6 +124,10 @@ class MemoryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(id: Long) {
         viewModelScope.launch { repo.delete(id) }
+    }
+
+    fun setPinned(id: Long, pinned: Boolean) {
+        viewModelScope.launch { repo.setPinned(id, pinned) }
     }
 
     fun clearHistory() {
@@ -231,6 +236,7 @@ fun MemoryManagerRoute(onBack: () -> Unit, vm: MemoryViewModel = viewModel()) {
                         items(memories, key = { it.id }) { memory ->
                             MemoryCard(
                                 memory = memory,
+                                onTogglePin = { vm.setPinned(memory.id, !memory.pinned) },
                                 onEdit = { editing = memory },
                                 onDelete = { vm.delete(memory.id) }
                             )
@@ -307,7 +313,7 @@ fun MemoryManagerRoute(onBack: () -> Unit, vm: MemoryViewModel = viewModel()) {
 }
 
 @Composable
-private fun MemoryCard(memory: MemoryEntity, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun MemoryCard(memory: MemoryEntity, onTogglePin: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -325,6 +331,18 @@ private fun MemoryCard(memory: MemoryEntity, onEdit: () -> Unit, onDelete: () ->
                         color = Color(0xFF1E1410)
                     )
                 }
+                if (memory.pinned) {
+                    Spacer(Modifier.width(6.dp))
+                    Surface(color = InayaPeach.copy(alpha = 0.2f), shape = RoundedCornerShape(50)) {
+                        Text(
+                            text = "pinned",
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = InayaPeach
+                        )
+                    }
+                }
                 Spacer(Modifier.weight(1f))
                 Text(
                     text = formatDate(memory.updatedAt),
@@ -339,6 +357,16 @@ private fun MemoryCard(memory: MemoryEntity, onEdit: () -> Unit, onDelete: () ->
                 color = InayaOnSurface
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onTogglePin) {
+                    Icon(
+                        Icons.Rounded.PushPin,
+                        contentDescription = null,
+                        tint = if (memory.pinned) InayaPeach else InayaOnSurfaceDim,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (memory.pinned) "Unpin" else "Pin", fontSize = 12.sp, color = if (memory.pinned) InayaPeach else InayaOnSurfaceDim)
+                }
                 TextButton(onClick = onEdit) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
@@ -430,7 +458,9 @@ private fun MemoryEditDialog(
 
 private fun categoryColor(category: String): Color = when (category) {
     "identity" -> InayaPeach
+    "language" -> Color(0xFF8CC7E8)
     "pref" -> InayaSage
+    "routine" -> Color(0xFFA9D6A0)
     "date" -> Color(0xFF9CC9E8)
     "explicit" -> Color(0xFFE9A8A0)
     "summary" -> Color(0xFFC6B3E8)

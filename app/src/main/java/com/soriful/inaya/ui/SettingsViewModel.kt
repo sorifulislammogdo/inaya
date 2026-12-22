@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.soriful.inaya.InayaApp
+import com.soriful.inaya.config.RemoteConfigData
 import com.soriful.inaya.data.SettingsRepository
 import com.soriful.inaya.data.LlmProvider
 import com.soriful.inaya.data.ProviderKey
@@ -55,7 +56,20 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val _groqSttModel = MutableStateFlow(repo.groqSttModel())
     val groqSttModel: StateFlow<String> = _groqSttModel.asStateFlow()
 
+    private val remote = container.remoteConfig
+    val remoteConfig: StateFlow<RemoteConfigData> = remote.config
+    val remoteUrl: StateFlow<String> = remote.url
+    val remoteEnabled: StateFlow<Boolean> = remote.enabled
+    val remoteStatus: StateFlow<String> = remote.status
+    val remoteLoading: StateFlow<Boolean> = remote.loading
+
     private val saveJobs = HashMap<String, Job>()
+
+    init {
+        viewModelScope.launch {
+            runCatching { remote.fetchIfStale() }
+        }
+    }
 
     sealed class RoutingTest {
         data object Idle : RoutingTest()
@@ -290,6 +304,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setAppRuleEnabled(packageName: String, enabled: Boolean) =
         container.appProfiles.setRuleEnabled(packageName, enabled)
     fun removeAppRule(packageName: String) = container.appProfiles.removeRule(packageName)
+
+    // ----- Remote config (optional) -----
+    fun setRemoteUrl(value: String) = remote.setUrl(value)
+    fun setRemoteEnabled(enabled: Boolean) = remote.setEnabled(enabled)
+    fun fetchRemoteConfig() {
+        viewModelScope.launch { remote.fetchNow() }
+    }
+    fun setPromptProfile(id: String) = repo.setPromptProfileId(id)
 
     // ----- Proactive conversation -----
     fun setProactiveEnabled(enabled: Boolean) = repo.setProactiveEnabled(enabled)

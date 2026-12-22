@@ -56,7 +56,8 @@ data class AppSettings(
     val lowMotion: Boolean = false,
     val muted: Boolean = false,
     val proactiveEnabled: Boolean = true,
-    val proactiveIdleSeconds: Int = 120
+    val proactiveIdleSeconds: Int = 120,
+    val promptProfileId: String = ""
 ) {
     fun modelFor(provider: LlmProvider): String = when (provider) {
         LlmProvider.GEMINI -> modelGemini

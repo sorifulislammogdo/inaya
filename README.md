@@ -18,8 +18,9 @@ and realistic voice output with automatic local TTS fallback.
 | --- | --- |
 | Live avatar call screen | Top ~68% is the live rigged `inaya_avatar.svg` stage (WebView + JS/CSS value interpolation). Bottom ~32% is a compact Bangla/English chat and subtitle panel with mic and text input. |
 | Avatar rig | Idle breathing, head tilt/nods, micro-framing sway, hair sway, natural blinking, mirrored dual-arm/hand speech gestures, playback-gated lip-sync, emotion gestures and a Low-motion / battery saver mode. |
-| Local memory | Room (SQLite) + FTS4 indexes. Facts, preferences, names, dates and periodic conversation summaries are saved on-device, searched locally, and injected into the LLM prompt. |
-| Memory Manager | View, search, add, edit, delete, export and import local memories, and review or clear chat history. |
+| Local memory | Room (SQLite) + FTS4 indexes. Facts, language, preferences, routines, names, dates and periodic conversation summaries are saved on-device, searched locally, and injected into the LLM prompt. Pinned facts come first. |
+| Memory Manager | View, search, add, pin/unpin, edit, delete, export and import local memories, and review or clear chat history. |
+| Remote config (optional) | Fetch a JSON file from an HTTPS URL for extra model lists, prompt profiles and quota thresholds without rebuilding the APK. No secrets are allowed. |
 | LLM engine | Google Gemini, OpenRouter and Groq with **Auto mode** (health-aware ordering + failover on `429` / timeout / network / auth errors) and **Manual override** with free-text model IDs and preset chips. |
 | Voice | ElevenLabs TTS with free-text model ID (default `eleven_v4`), dynamic "Fetch Models", `xi-api-key`, Bengali voice ID, emotion/delivery tags with safe plain-text retry, and automatic Android local TTS fallback (Bangla/English). |
 | Settings | Tabs for LLM, Voice, Memory & Storage, Avatar & Motion, and About. |
@@ -164,17 +165,22 @@ No key yet? Inaya still runs, and the chat shows a clear message asking you to a
 
 - Room tables: `memories`, `messages`, and FTS4 indexes `memories_fts`,
   `messages_fts`.
-- After each user message, a local rule engine extracts names, preferences,
+- After each user message, a local rule engine extracts structured facts:
+  language (`language`), preferences (`pref`), routines (`routine`), plus names,
   dislikes, birthdays, location, work/study facts and "remember …" requests in
   English, Banglish and Bangla.
 - Every ~10 dialogue lines Inaya asks the LLM for a short summary and stores it
   as a `summary` memory (best effort, never blocks the chat).
 - Before each reply, Inaya searches local memories (FTS prefix query with LIKE
-  fallback and relevance + recency ranking), adds core identity/preference
-  facts, and injects the result into the system prompt.
+  fallback and relevance + recency ranking), puts pinned memories first, adds
+  core language/identity/preference/routine facts, and injects the result into
+  the system prompt.
 - **Memory Manager** (Settings → Memory → Open Memory Manager) lets you view,
-  search, add, edit and delete memories, browse chat history, and clear it.
-- **Backup:** Settings → Memory → Export JSON / Import JSON.
+  search, add, edit, delete and pin/unpin any memory, browse chat history, and
+  clear it. Pinned memories show a badge and stay at the top of the list.
+- **Backup:** Settings → Memory → Export JSON / Import JSON (includes the pinned flag).
+- **Database migration:** Room version 1 → 2 adds the `pinned` column with an
+  `ALTER TABLE` migration, so existing memories stay intact.
 
 ### 4. LLM routing
 
@@ -249,6 +255,32 @@ No key yet? Inaya still runs, and the chat shows a clear message asking you to a
 - **Per-source allow/block:** every notification source seen is listed with a toggle. New sources
   start blocked. Blocked sources and sensitive notifications are logged in the Automation status
   log and never captured.
+
+### 5f. Structured memory & remote config
+
+- **Structured memory:** Inaya saves concise facts about language, preferences and routines as
+  typed memories (`language`, `pref`, `routine`). In Settings → Memory → Open Memory Manager you
+  can view, search, pin/unpin, edit or delete any memory. Pinned facts are injected first into the
+  system prompt and are exported with JSON backups.
+- **Remote config (optional, off by default):** in Settings → LLM → Remote config, enter an HTTPS
+  URL to a JSON file and turn on **Use remote config**. **Fetch now** downloads and validates the
+  file (max 64 KB, 15 s timeout). The saved copy is used offline and refreshes automatically when
+  it is older than 6 hours while the switch is on.
+- **What the JSON file can set:**
+  - `models`: extra model IDs per provider (`gemini`, `openrouter`, `groq`). They appear as chips in
+    the provider card and are added to the failover model list. Local presets and typed model IDs
+    still work.
+  - `promptProfiles`: named profiles with `id`, `label`, optional `instructions` (max 1200 chars)
+    and optional `replyLanguage`. Pick one in the Remote config card. It adds its instructions and
+    language preference to the system prompt.
+  - `quota`: `elevenLabsMonthlyChars` (1000–10,000,000) and `elevenLabsReserve` (0–5000). These
+    replace the local ElevenLabs monthly budget and proactive reserve while remote config is on.
+  - Example:
+    `{"version":1,"models":{"gemini":["gemini-2.5-pro"]},"promptProfiles":[{"id":"concise","label":"Concise","instructions":"Keep replies short.","replyLanguage":"Bangla"}],"quota":{"elevenLabsMonthlyChars":12000,"elevenLabsReserve":400}}`
+- **Security:** only `https://` URLs are accepted. The parser rejects any field that looks like a
+  secret (`api_key`, `secret`, `token`, `password`, `authorization`, `bearer`, `private_key`,
+  `credential`) at any depth. No config content or URL is logged; status reports show counts,
+  version and fetch time only. API keys stay only in `EncryptedSharedPreferences`.
 
 ### 5c. Screen awareness, actions and scheduled tasks (opt-in)
 
@@ -328,6 +360,7 @@ app/src/main/assets/avatar/
 app/src/main/java/com/soriful/inaya/
   InayaApp.kt, MainActivity.kt
   core/AppContainer.kt                Manual dependency container
+  config/                             RemoteConfigManager (optional remote JSON config)
   data/                               Models, SettingsRepository, MemoryRepository, ChatRepository
   data/db/                            Room entities, DAO, database
   llm/                                LlmEngine (Gemini/OpenRouter/Groq), PromptBuilder
@@ -351,6 +384,8 @@ tools/make_icons.py                   Regenerates icons and vector drawables fro
 - Memories and chats stay in the app's private Room database. Cloud backup and
   device-to-device transfer are excluded in `data_extraction_rules.xml`.
 - Cleartext HTTP is disabled. All provider calls use HTTPS.
+- Optional remote config accepts only HTTPS URLs and rejects secret-looking fields. The config
+  file must not contain API keys; keys stay in `EncryptedSharedPreferences` only.
 - Exported JSON backups are written only where you choose in the system file picker.
 
 ---
