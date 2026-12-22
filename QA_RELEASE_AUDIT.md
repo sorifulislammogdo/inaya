@@ -1,5 +1,22 @@
 # Inaya Android — QA Build Audit (v1.0.4, versionCode 5)
 
+## Follow-up build: notification & clipboard intelligence (step 3 of 5)
+
+Focused step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier fixes and features stay intact.
+
+- **Opt-in notification listener:** new `notifications/InayaNotificationListenerService` is declared in the manifest with `exported="true"` and the system-only `BIND_NOTIFICATION_LISTENER_SERVICE` permission, so Android can bind it only after the user grants Notification access. The Automation screen has an **Open notification access settings** button and shows the live access state. Quick actions are off by default until the master switch is enabled.
+- **Quick actions:** summarize, translate, draft reply and link check for allowed incoming notifications or copied text, shown in the Automation screen's new "Notification & clipboard intelligence (opt-in)" card. Summarize, Translate and Draft reply call the existing `LlmEngine.complete` (with local extractive summary fallback); Link check is an offline pattern check (HTTPS, shorteners, raw IP hosts, encoded domains, risky words).
+- **Clipboard capture:** new `notifications/ClipboardWatcher` watches clipboard changes only while `MainActivity` is resumed (Android 10+ restricts clipboard reads to the foreground app) and is also available through **Read clipboard now**. Captured text stays in memory only and is not written to disk.
+- **Strict sensitivity guard:** `SensitivityGuard` blocks OTP/verification codes (including 4-8 digit code patterns, category `otp`, and Bangla keywords), passwords/PINs/CVV/card and account numbers, banking/payment words and packages (bank, wallet, bKash, Nagad, Rocket, PayPal, Stripe, etc.) before capture and again before every quick action. Blocked events are logged with a reason and never surfaced as quick actions.
+- **Per-source allow/block:** every source seen is recorded with allow/block state in `inaya_notification_intel` SharedPreferences. New sources start blocked; each has a switch in the Automation card. Blocked notifications are logged and dropped.
+- **Status and reporting:** source rules persist; captured text is in-memory only; every capture, block and quick action result is written to the existing Automation status log. CI manifest verification now allows only the notification listener as an exported service, and only with the system bind permission and the `NotificationListenerService` action; no new normal permissions are added.
+- **New files:** `app/src/main/java/com/soriful/inaya/notifications/NotificationIntelligence.kt`, `notifications/InayaNotificationListenerService.kt`, `notifications/ClipboardWatcher.kt`.
+- **Modified files:** `AndroidManifest.xml` (notification listener service), `MainActivity.kt` (clipboard watcher lifecycle), `ui/AutomationScreen.kt` (intelligence card, quick actions, per-source switches, clipboard read), `ui/SettingsScreen.kt` (Automation text and About feature list), `.github/workflows/android-debug.yml`, `.github/workflows/android-release.yml` (exported notification listener allowlist check), `README.md`.
+- **Build status:** `assembleDebug` PASS, `assembleRelease` PASS, and the CI debug and release verification scripts pass locally (exit 0).
+- **Release APK:** 12,638,006 bytes = 12.64 MB = 12.05 MiB (22,876 bytes larger than the step 2 build). versionCode 5, versionName 1.0.4. Signing v1/v2/v3 verified with the release key `9c2a2258...`; debug key `ce825100...` unchanged.
+- **ABIs/assets unchanged:** `lib/arm64-v8a/libandroidx.graphics.path.so` (10,096), `lib/armeabi-v7a/libandroidx.graphics.path.so` (7,252); 4 assets (`inaya_avatar.svg` 11,673, `rig.html` 20,790, `baseline.prof` 6,965, `baseline.profm` 368); 177 ZIP entries, 46,033,228 bytes uncompressed. `classes*.dex`: 32,447,444 / 9,371,632 / 3,446,900.
+- **Runtime status:** not installed or tested on a phone/emulator (none available here). Phone checks needed for notification access grant, notification capture and quick actions, OTP/password/banking blocking, clipboard capture while Inaya is in front, and per-source allow/block toggles.
+
 ## Follow-up build: multi-step task planner + dry-run preview (step 2 of 5)
 
 Focused step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier fixes and features stay intact.

@@ -231,6 +231,25 @@ No key yet? Inaya still runs, and the chat shows a clear message asking you to a
   chips, a live "detected app / effective profile" line, per-app rule toggles (add, enable/disable,
   remove), and a profile choice per app. Unknown apps use the safe default profile.
 
+### 5e. Notification & clipboard intelligence (opt-in)
+
+- **Notification access:** tap **Open notification access settings** in the Automation screen and
+  allow Inaya. The listener only works while notification access is granted, and only when the
+  master switch **Quick actions for notifications and clipboard** is on (off by default).
+- **Quick actions:** for an allowed notification or copied text, Inaya offers **Summarize**,
+  **Translate**, **Draft reply** and **Link check**. Summarize, Translate and Draft reply use your
+  configured LLM key (with a local summary fallback). Link check is an offline pattern check for
+  HTTP links, shorteners, raw IP hosts, encoded domains and risky words.
+- **Clipboard:** Inaya reads the clipboard only while an Inaya screen is in front or when you tap
+  **Read clipboard now**. Captured text stays in memory and is not written to disk.
+- **Strict blocking:** OTP and verification codes, passwords and PINs, card/account numbers,
+  banking and payment content, and notifications from banking/payment/security apps are always
+  blocked. The same guard runs again before every quick action, so no action can run on sensitive
+  text even if it is passed directly.
+- **Per-source allow/block:** every notification source seen is listed with a toggle. New sources
+  start blocked. Blocked sources and sensitive notifications are logged in the Automation status
+  log and never captured.
+
 ### 5c. Screen awareness, actions and scheduled tasks (opt-in)
 
 Open **Settings → Automation** to reach the Automation screen and the Permission &
@@ -295,6 +314,7 @@ settings and a refresh button.
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Let you allow reliable scheduled task alarms on OEM battery savers. |
 | `RECEIVE_BOOT_COMPLETED` | Restore saved scheduled tasks after a reboot. |
 | Accessibility service (not a normal permission) | Opt-in tap, scroll, back, text input, app launch and screen text reading. Must be enabled by you in Android Accessibility settings. |
+| Notification access (not a normal permission) | Opt-in notification listener for quick actions. Must be enabled by you in Android Notification access settings. |
 
 ---
 

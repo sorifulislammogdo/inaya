@@ -736,7 +736,7 @@ private fun AutomationTab(
         "Opt-in tools that let Inaya look at the screen when you ask, run safe UI actions, and fire saved tasks at a set time."
     ) {
         Text(
-            text = "Screen awareness uses Android screen capture only after you grant consent. While active, a notification and a floating indicator show capture status, and you can stop it at any time. The action engine has a multi-step task planner with a dry-run preview, and it and scheduled tasks respect a kill switch, dry-run mode and explicit confirmation for destructive steps.",
+            text = "Screen awareness uses Android screen capture only after you grant consent. While active, a notification and a floating indicator show capture status, and you can stop it at any time. The action engine has a multi-step task planner with a dry-run preview, and it and scheduled tasks respect a kill switch, dry-run mode and explicit confirmation for destructive steps. Notification & clipboard intelligence is opt-in: it offers summarize, translate, draft reply and link check for allowed notifications and copied text, and always blocks OTPs, passwords, banking/payment content and sensitive notifications.",
             color = InayaOnSurfaceDim,
             style = MaterialTheme.typography.bodySmall
         )
@@ -1006,6 +1006,8 @@ private fun AboutTab(
             "• Local Room memory, memory manager and JSON backup/restore\n" +
             "• Opt-in screen awareness (MediaProjection with floating indicator and Stop)\n" +
             "• Safe accessibility action runner with kill switch and dry-run/confirmation guardrails\n" +
+            "• Multi-step task planner with dry-run preview, retry caps, timeouts and loop abort\n" +
+            "• Opt-in notification & clipboard quick actions (summarize, translate, draft reply, link check) with strict OTP/password/banking blocking and per-source allow/block\n" +
             "• Scheduled tasks with target app launch and clear locked/blocked status logs\n" +
             "• Permission & OEM readiness screen\n" +
             "• Encrypted on-device API key storage (EncryptedSharedPreferences)",

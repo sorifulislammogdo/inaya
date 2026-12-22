@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.soriful.inaya.notifications.ClipboardWatcher
 import com.soriful.inaya.ui.AutomationRoute
 import com.soriful.inaya.ui.CallRoute
 import com.soriful.inaya.ui.MemoryManagerRoute
@@ -20,8 +21,21 @@ import com.soriful.inaya.ui.SettingsRoute
 import com.soriful.inaya.ui.theme.InayaTheme
 
 class MainActivity : ComponentActivity() {
+    private lateinit var clipboardWatcher: ClipboardWatcher
+
+    override fun onResume() {
+        super.onResume()
+        runCatching { clipboardWatcher.start() }
+    }
+
+    override fun onPause() {
+        runCatching { clipboardWatcher.stop() }
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        clipboardWatcher = ClipboardWatcher(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)

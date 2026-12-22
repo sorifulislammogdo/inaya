@@ -172,7 +172,17 @@ jobs:
                   check(p.get(A + "exported") in (None, "false"), "provider is exported: " + str(p.get(A + "name")))
 
               for s in app.findall("service"):
-                  check(s.get(A + "exported") in (None, "false"), "unexpected exported service: " + str(s.get(A + "name")))
+                  if s.get(A + "exported") == "true":
+                      name = s.get(A + "name")
+                      if name == "com.soriful.inaya.notifications.InayaNotificationListenerService":
+                          # System-bound notification listener must be exported with the system bind permission.
+                          check(s.get(A + "permission") == "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE", "notification listener without bind permission: " + str(name))
+                          actions = {x.get(A + "name") for f in s.findall("intent-filter") for x in f.findall("action")}
+                          check(actions == {"android.service.notification.NotificationListenerService"}, "unexpected notification listener actions: %s" % sorted(actions))
+                      else:
+                          check(False, "unexpected exported service: " + str(name))
+                  else:
+                      check(s.get(A + "exported") in (None, "false"), "unexpected exported service: " + str(s.get(A + "name")))
 
               for r in app.findall("receiver"):
                   if r.get(A + "exported") == "true":
@@ -207,7 +217,7 @@ jobs:
               for e in errors:
                   print("Manifest check failed:", e)
               sys.exit(1)
-          print("manifest OK: testOnly=false, extractNativeLibs=true, launcher exported, provider/service not exported, only DUMP and BootReceiver exported, permissions match allowlist")
+          print("manifest OK: testOnly=false, extractNativeLibs=true, launcher exported, provider not exported, notification listener exported with bind permission, only DUMP and BootReceiver exported, permissions match allowlist")
           PY
 
           echo "== Native ABIs and ZIP integrity =="

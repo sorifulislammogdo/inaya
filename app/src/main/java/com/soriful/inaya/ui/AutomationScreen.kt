@@ -4,7 +4,9 @@ package com.soriful.inaya.ui
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.media.projection.MediaProjectionManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -67,7 +69,12 @@ import com.soriful.inaya.accessibility.InayaAccessibilityService
 import com.soriful.inaya.automation.AccessibilityActionEngine
 import com.soriful.inaya.automation.AutomationLog
 import com.soriful.inaya.automation.KillSwitch
+import com.soriful.inaya.InayaApp
 import com.soriful.inaya.automation.TaskPlanner
+import com.soriful.inaya.notifications.ClipboardWatcher
+import com.soriful.inaya.notifications.NotificationIntel
+import com.soriful.inaya.notifications.QuickAction
+import com.soriful.inaya.notifications.QuickActions
 import com.soriful.inaya.screen.ScreenCaptureService
 import com.soriful.inaya.screen.ScreenCaptureState
 import com.soriful.inaya.tasks.ScheduledTask
@@ -93,6 +100,10 @@ fun AutomationRoute(
     val scope = rememberCoroutineScope()
     val logLines by AutomationLog.lines.collectAsState()
     val captureActive by ScreenCaptureState.active.collectAsState()
+    val intelEnabled by NotificationIntel.enabled.collectAsState()
+    val intelSources by NotificationIntel.sources.collectAsState()
+    val intelLatest by NotificationIntel.latest.collectAsState()
+    val intelStatus by NotificationIntel.status.collectAsState()
 
     var killEngaged by remember { mutableStateOf(KillSwitch.isEngaged(context)) }
     var dryRun by remember { mutableStateOf(AccessibilityActionEngine.dryRunEnabled(context)) }
@@ -106,17 +117,23 @@ fun AutomationRoute(
     var planResults by remember { mutableStateOf<List<String>>(emptyList()) }
     var showAddTask by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var listenerOn by remember { mutableStateOf(NotificationIntel.isListenerEnabled(context)) }
+    var quickResult by remember { mutableStateOf<String?>(null) }
+    var quickBusy by remember { mutableStateOf(false) }
 
     fun refresh() {
         killEngaged = KillSwitch.isEngaged(context)
         dryRun = AccessibilityActionEngine.dryRunEnabled(context)
         tasks = TaskRepository.load(context)
         lastCapture = ScreenCaptureService.lastCaptureSummary(context)
+        NotificationIntel.sync(context)
+        listenerOn = NotificationIntel.isListenerEnabled(context)
         refreshTick++
     }
 
     LaunchedEffect(Unit) {
         AutomationLog.load(context)
+        NotificationIntel.sync(context)
         ScreenCaptureState.active.value = ScreenCaptureState.active.value
     }
     LaunchedEffect(logLines.size) {
@@ -396,6 +413,145 @@ fun AutomationRoute(
                     Text("Last run", color = InayaOnSurface, fontWeight = FontWeight.Medium)
                     planResults.forEach { line ->
                         Text(line, color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
+            CardBox(
+                "Notification & clipboard intelligence (opt-in)",
+                "Quick actions: summarize, translate, draft reply and link check for allowed notifications and copied text. OTPs, passwords, banking/payment fields and sensitive notifications are always blocked. Nothing is captured until you turn this on."
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Quick actions for notifications and clipboard", color = InayaOnSurface, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (intelEnabled) "Status: ON" else "Status: OFF (opt-in)",
+                            color = if (intelEnabled) InayaSage else InayaOnSurfaceDim,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Switch(
+                        checked = intelEnabled,
+                        onCheckedChange = {
+                            NotificationIntel.setEnabled(context, it)
+                            refresh()
+                        }
+                    )
+                }
+                Text(
+                    text = if (listenerOn) "Notification access: ON" else "Notification access: OFF. Turn it on in system settings for Inaya.",
+                    color = if (listenerOn) InayaSage else InayaError,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }.onFailure { AutomationLog.log(context, "Could not open notification access settings: ${it.message}") }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("Open notification access settings", fontSize = 13.sp) }
+                Text(intelStatus, color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+
+                val latest = intelLatest
+                if (latest != null) {
+                    Text(
+                        "Latest ${latest.kindLabel} · ${latest.sourceLabel} · ${latest.timeLabel}",
+                        color = InayaOnSurface,
+                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        latest.text.take(400),
+                        color = InayaOnSurfaceDim,
+                        style = MaterialTheme.typography.bodySmall,
+                        lineHeight = 17.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuickAction.entries.take(2).forEach { action ->
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        quickBusy = true
+                                        val llm = (context.applicationContext as? InayaApp)?.container?.llmEngine
+                                        quickResult = QuickActions.run(context, action, latest.text, llm)
+                                        quickBusy = false
+                                    }
+                                },
+                                enabled = !quickBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text(action.label, fontSize = 12.sp) }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuickAction.entries.drop(2).forEach { action ->
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        quickBusy = true
+                                        val llm = (context.applicationContext as? InayaApp)?.container?.llmEngine
+                                        quickResult = QuickActions.run(context, action, latest.text, llm)
+                                        quickBusy = false
+                                    }
+                                },
+                                enabled = !quickBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text(action.label, fontSize = 12.sp) }
+                        }
+                    }
+                    if (quickBusy) {
+                        Text("Running quick action…", color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+                    }
+                    quickResult?.let { result ->
+                        Text("Quick action result", color = InayaOnSurface, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+                        Text(result, color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall, lineHeight = 17.sp)
+                    }
+                } else {
+                    Text("No captured item yet. Allow a source, then copy text or wait for a notification.", color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val text = ClipboardWatcher(context).readNow()
+                        if (text == null) {
+                            NotificationIntel.setStatus("Clipboard is empty or unreadable. Android only allows clipboard reads while Inaya is in front.")
+                            AutomationLog.log(context, "Clipboard read: empty or not readable")
+                        } else {
+                            AutomationLog.log(context, "Clipboard read requested")
+                        }
+                        refresh()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("Read clipboard now", fontSize = 13.sp) }
+
+                Text("Per-source allow / block", color = InayaOnSurface, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+                if (intelSources.isEmpty()) {
+                    Text(
+                        "No sources seen yet. Sources appear here when a notification arrives (Notification access must be on). New sources stay blocked until you allow them.",
+                        color = InayaOnSurfaceDim,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                intelSources.forEach { source ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(source.label, color = InayaOnSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "${source.packageName} · ${if (source.allowed) "Allowed" else "Blocked"}",
+                                color = if (source.allowed) InayaSage else InayaOnSurfaceDim,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = source.allowed,
+                            onCheckedChange = { allowed ->
+                                NotificationIntel.setSourceAllowed(context, source.packageName, allowed)
+                                refresh()
+                            }
+                        )
                     }
                 }
             }
