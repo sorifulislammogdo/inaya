@@ -1,0 +1,490 @@
+// Inaya — Copyright 2026 Soriful Islam Mogdo (Mogdo Studio)
+// Licensed under the Apache License, Version 2.0.
+package com.soriful.inaya.ui
+
+import android.app.Activity
+import android.content.Context
+import android.media.projection.MediaProjectionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.soriful.inaya.accessibility.InayaAccessibilityService
+import com.soriful.inaya.automation.AccessibilityActionEngine
+import com.soriful.inaya.automation.AutomationLog
+import com.soriful.inaya.automation.KillSwitch
+import com.soriful.inaya.screen.ScreenCaptureService
+import com.soriful.inaya.screen.ScreenCaptureState
+import com.soriful.inaya.tasks.ScheduledTask
+import com.soriful.inaya.tasks.TaskRepository
+import com.soriful.inaya.ui.theme.InayaBg
+import com.soriful.inaya.ui.theme.InayaError
+import com.soriful.inaya.ui.theme.InayaOnSurface
+import com.soriful.inaya.ui.theme.InayaOnSurfaceDim
+import com.soriful.inaya.ui.theme.InayaPeach
+import com.soriful.inaya.ui.theme.InayaPeachSoft
+import com.soriful.inaya.ui.theme.InayaSage
+import com.soriful.inaya.ui.theme.InayaSurface
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AutomationRoute(
+    onBack: () -> Unit,
+    onOpenReadiness: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val logLines by AutomationLog.lines.collectAsState()
+    val captureActive by ScreenCaptureState.active.collectAsState()
+
+    var killEngaged by remember { mutableStateOf(KillSwitch.isEngaged(context)) }
+    var dryRun by remember { mutableStateOf(AccessibilityActionEngine.dryRunEnabled(context)) }
+    var tasks by remember { mutableStateOf(TaskRepository.load(context)) }
+    var lastCapture by remember { mutableStateOf(ScreenCaptureService.lastCaptureSummary(context)) }
+    var command by remember { mutableStateOf("") }
+    var pendingConfirm by remember { mutableStateOf<String?>(null) }
+    var showAddTask by remember { mutableStateOf(false) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+
+    fun refresh() {
+        killEngaged = KillSwitch.isEngaged(context)
+        dryRun = AccessibilityActionEngine.dryRunEnabled(context)
+        tasks = TaskRepository.load(context)
+        lastCapture = ScreenCaptureService.lastCaptureSummary(context)
+        refreshTick++
+    }
+
+    LaunchedEffect(Unit) {
+        AutomationLog.load(context)
+        ScreenCaptureState.active.value = ScreenCaptureState.active.value
+    }
+    LaunchedEffect(logLines.size) {
+        lastCapture = ScreenCaptureService.lastCaptureSummary(context)
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ScreenCaptureService.start(context, result.resultCode, data)
+            AutomationLog.log(context, "Screen capture consent granted")
+            refresh()
+        } else {
+            AutomationLog.log(context, "Screen capture consent cancelled")
+        }
+    }
+
+    fun launchScreenConsent() {
+        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mpm == null) {
+            AutomationLog.log(context, "Screen capture is not available on this device")
+            return
+        }
+        runCatching { projectionLauncher.launch(mpm.createScreenCaptureIntent()) }
+            .onFailure { AutomationLog.log(context, "Could not open screen capture consent: ${it.message}") }
+    }
+
+    Scaffold(
+        containerColor = InayaBg,
+        topBar = {
+            TopAppBar(
+                title = { Text("Automation & Awareness") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = InayaBg,
+                    titleContentColor = InayaOnSurface,
+                    navigationIconContentColor = InayaOnSurface
+                )
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            val accessibilityOn = remember(refreshTick) { InayaAccessibilityService.isEnabled(context) }
+
+            CardBox("Permission & OEM readiness", "Check Accessibility, screen capture, overlay, notifications and battery optimization.") {
+                OutlinedButton(
+                    onClick = onOpenReadiness,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("Open Readiness screen") }
+            }
+
+            CardBox(
+                "Screen awareness (opt-in)",
+                "Uses Android MediaProjection after you grant consent. While active, a notification and a floating indicator show that capture is on. Tap the indicator or Stop to end it."
+            ) {
+                Text(
+                    text = if (captureActive) "Status: capturing screen" else "Status: not capturing",
+                    color = if (captureActive) InayaPeachSoft else InayaOnSurfaceDim,
+                    fontWeight = FontWeight.Medium
+                )
+                Text("Last capture: $lastCapture", color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { launchScreenConsent() },
+                        enabled = !captureActive,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Start", fontSize = 13.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            ScreenCaptureService.capture(context)
+                            AutomationLog.log(context, "Capture requested")
+                        },
+                        enabled = captureActive,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Capture now", fontSize = 13.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            ScreenCaptureService.stop(context)
+                            AutomationLog.log(context, "Stop requested")
+                            refresh()
+                        },
+                        enabled = captureActive,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = InayaError)
+                    ) { Text("Stop", fontSize = 13.sp) }
+                }
+            }
+
+            CardBox(
+                "Accessibility action engine",
+                "Commands: tap:<x>,<y> · tap <label> · scroll:<up|down> · back · type:<text> · open:<package|label> · capture"
+            ) {
+                Text(
+                    text = if (accessibilityOn) "Accessibility service: ON" else "Accessibility service: OFF. Enable it in Readiness.",
+                    color = if (accessibilityOn) InayaSage else InayaError,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Dry-run / confirmation mode", color = InayaOnSurface, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Blocks destructive steps (send, pay, delete, order) and asks for confirmation before running them.",
+                            color = InayaOnSurfaceDim,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Switch(
+                        checked = dryRun,
+                        onCheckedChange = {
+                            dryRun = it
+                            AccessibilityActionEngine.setDryRun(context, it)
+                            AutomationLog.log(context, if (it) "Dry-run mode ON" else "Dry-run mode OFF (confirmation still required)")
+                        }
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Kill switch", color = InayaOnSurface, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Stops screen capture and blocks all actions and tasks. Also: press Volume Down 3 times quickly while Accessibility is on.",
+                            color = InayaOnSurfaceDim,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (killEngaged) {
+                        OutlinedButton(onClick = {
+                            KillSwitch.disengage(context)
+                            refresh()
+                        }, shape = RoundedCornerShape(14.dp)) { Text("Reset", fontSize = 12.sp) }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                KillSwitch.engage(context)
+                                refresh()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = InayaError)
+                        ) { Text("Stop all", fontSize = 12.sp) }
+                    }
+                }
+                if (killEngaged) {
+                    Text("Kill switch is ON. Actions and tasks are blocked.", color = InayaError, style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedTextField(
+                    value = command,
+                    onValueChange = { command = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Test command") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Button(
+                    onClick = {
+                        val cmd = command.trim()
+                        if (cmd.isNotEmpty()) {
+                            if (AccessibilityActionEngine.isDestructive(cmd) && !dryRun) {
+                                pendingConfirm = cmd
+                            } else {
+                                scope.launch { AccessibilityActionEngine.runCommand(context, cmd, false) }
+                            }
+                        }
+                    },
+                    enabled = command.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("Run command") }
+            }
+
+            CardBox("Scheduled tasks", "Saved tasks fire at the chosen local time. If the device is locked or the action is blocked, Inaya logs a clear status and shows a notification instead of crashing.") {
+                if (tasks.isEmpty()) {
+                    Text("No scheduled tasks yet.", color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+                }
+                tasks.forEach { task ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(task.goal, color = InayaOnSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            val extra = buildString {
+                                append(TaskRepository.formatTime(task.triggerAtMillis))
+                                if (task.repeatDaily) append(" · daily")
+                                if (task.targetAppPackage.isNotBlank()) append(" · app: ${task.targetAppPackage}")
+                            }
+                            Text(extra, color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+                        }
+                        IconButton(onClick = {
+                            TaskRepository.remove(context, task.id)
+                            refresh()
+                        }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Remove task", tint = InayaError, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                Button(
+                    onClick = { showAddTask = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("Add scheduled task") }
+            }
+
+            CardBox("Status log", "Recent automation, capture and task status lines.") {
+                Text(
+                    text = if (logLines.isEmpty()) "No events yet." else logLines.takeLast(14).joinToString("\n"),
+                    color = InayaOnSurfaceDim,
+                    style = MaterialTheme.typography.bodySmall,
+                    lineHeight = 17.sp
+                )
+                TextButton(onClick = {
+                    AutomationLog.clear(context)
+                    AutomationLog.log(context, "Log cleared")
+                }) { Text("Clear log", fontSize = 12.sp) }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    pendingConfirm?.let { cmd ->
+        AlertDialog(
+            onDismissRequest = { pendingConfirm = null },
+            title = { Text("Confirm action") },
+            text = { Text("This step can send, pay or delete. Run it?\n\n$cmd") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingConfirm = null
+                    scope.launch { AccessibilityActionEngine.runCommand(context, cmd, true) }
+                }) { Text("Run", color = InayaError) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingConfirm = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showAddTask) {
+        AddTaskDialog(
+            onDismiss = { showAddTask = false },
+            onSave = { goal, timeText, appPkg, repeatDaily ->
+                val parsed = parseTaskTime(timeText)
+                if (goal.isBlank() || parsed == null) {
+                    AutomationLog.log(context, "Task not saved: enter a goal and time as HH:mm")
+                    false
+                } else {
+                    val trigger = TaskRepository.nextTrigger(parsed.first, parsed.second)
+                    TaskRepository.add(
+                        context,
+                        ScheduledTask(
+                            id = UUID.randomUUID().toString(),
+                            goal = goal.trim(),
+                            triggerAtMillis = trigger,
+                            targetAppPackage = appPkg.trim(),
+                            repeatDaily = repeatDaily
+                        )
+                    )
+                    refresh()
+                    true
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AddTaskDialog(
+    onDismiss: () -> Unit,
+    onSave: (goal: String, timeText: String, appPkg: String, repeatDaily: Boolean) -> Boolean
+) {
+    var goal by remember { mutableStateOf("") }
+    var timeText by remember { mutableStateOf("09:00") }
+    var appPkg by remember { mutableStateOf("") }
+    var repeatDaily by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New scheduled task") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = goal,
+                    onValueChange = { goal = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Goal prompt") },
+                    shape = RoundedCornerShape(14.dp)
+                )
+                OutlinedTextField(
+                    value = timeText,
+                    onValueChange = { timeText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Time (HH:mm, 24h)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                OutlinedTextField(
+                    value = appPkg,
+                    onValueChange = { appPkg = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Target app package or name (optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Repeat daily", color = InayaOnSurface, modifier = Modifier.weight(1f))
+                    Switch(checked = repeatDaily, onCheckedChange = { repeatDaily = it })
+                }
+                if (error != null) {
+                    Text(error ?: "", color = InayaError, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (parseTaskTime(timeText) == null || goal.isBlank()) {
+                    error = "Enter a goal and a time like 09:30"
+                } else if (onSave(goal, timeText, appPkg, repeatDaily)) {
+                    onDismiss()
+                } else {
+                    error = "Could not save task"
+                }
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+private fun parseTaskTime(text: String): Pair<Int, Int>? {
+    val m = Regex("^(\\d{1,2}):(\\d{2})$").find(text.trim()) ?: return null
+    val h = m.groupValues[1].toIntOrNull() ?: return null
+    val min = m.groupValues[2].toIntOrNull() ?: return null
+    if (h !in 0..23 || min !in 0..59) return null
+    return h to min
+}
+
+@Composable
+private fun CardBox(title: String, subtitle: String?, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = InayaSurface,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.07f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = InayaOnSurface)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = InayaOnSurfaceDim)
+            }
+            content()
+        }
+    }
+}

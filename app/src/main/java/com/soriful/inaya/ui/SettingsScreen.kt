@@ -100,6 +100,8 @@ import java.util.Locale
 fun SettingsRoute(
     onBack: () -> Unit,
     onOpenMemories: () -> Unit,
+    onOpenAutomation: () -> Unit = {},
+    onOpenReadiness: () -> Unit = {},
     vm: SettingsViewModel = viewModel()
 ) {
     val settings by vm.settings.collectAsState()
@@ -147,7 +149,7 @@ fun SettingsRoute(
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-            val tabs = listOf("LLM", "Voice", "Memory", "Avatar", "About")
+            val tabs = listOf("LLM", "Voice", "Memory", "Avatar", "Automation", "About")
             ScrollableTabRow(
                 selectedTabIndex = tab,
                 containerColor = InayaBg,
@@ -191,6 +193,7 @@ fun SettingsRoute(
                         onClearChat = { confirmClear = true }
                     )
                     3 -> AvatarTab(settings, vm)
+                    4 -> AutomationTab(onOpenAutomation, onOpenReadiness)
                     else -> AboutTab(
                         settings = settings,
                         keys = keys,
@@ -697,7 +700,30 @@ private fun AvatarTab(settings: com.soriful.inaya.data.AppSettings, vm: Settings
 }
 
 // ---------------------------------------------------------------------------
-// Tab 5: About
+// Tab 5: Automation & awareness
+// ---------------------------------------------------------------------------
+@Composable
+private fun AutomationTab(onOpenAutomation: () -> Unit, onOpenReadiness: () -> Unit) {
+    SectionCard(
+        "Automation & awareness",
+        "Opt-in tools that let Inaya look at the screen when you ask, run safe UI actions, and fire saved tasks at a set time."
+    ) {
+        Text(
+            text = "Screen awareness uses Android screen capture only after you grant consent. While active, a notification and a floating indicator show capture status, and you can stop it at any time. The action engine and scheduled tasks respect a kill switch and a dry-run/confirmation mode for destructive steps.",
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Button(onClick = onOpenAutomation, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Text("Open Automation & Tasks")
+        }
+        OutlinedButton(onClick = onOpenReadiness, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Text("Permission & OEM Readiness")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tab 6: About
 // ---------------------------------------------------------------------------
 @Composable
 private fun AboutTab(
@@ -775,6 +801,10 @@ private fun AboutTab(
             "• Live avatar: breathing, head tilt/nods, micro-framing sway, mirrored dual-arm/hand speech gestures, playback-gated lip-sync and jaw motion\n" +
             "• Low-motion / battery saver avatar mode (20 fps cap, softer motion, simpler background)\n" +
             "• Local Room memory, memory manager and JSON backup/restore\n" +
+            "• Opt-in screen awareness (MediaProjection with floating indicator and Stop)\n" +
+            "• Safe accessibility action runner with kill switch and dry-run/confirmation guardrails\n" +
+            "• Scheduled tasks with target app launch and clear locked/blocked status logs\n" +
+            "• Permission & OEM readiness screen\n" +
             "• Encrypted on-device API key storage (EncryptedSharedPreferences)",
             color = InayaOnSurfaceDim,
             style = MaterialTheme.typography.bodySmall

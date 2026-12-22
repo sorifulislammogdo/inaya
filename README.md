@@ -25,8 +25,11 @@ and realistic voice output with automatic local TTS fallback.
 | Settings | Tabs for LLM, Voice, Memory & Storage, Avatar & Motion, and About. |
 | Privacy | Zero hardcoded API keys. Keys live only in `EncryptedSharedPreferences`. Chats and memories live only in the local Room database. Cloud backup and device transfer are disabled. |
 
-**Explicitly excluded:** screen sharing, screen capture, screen reading,
-`MediaProjection`, `AccessibilityService`, and controlling other apps.
+**Opt-in with explicit consent:** screen awareness (`MediaProjection`), the
+accessibility action runner, and scheduled tasks. They are off until you enable
+them in Settings → Automation and grant the Android permissions. Screen capture
+always shows a notification and floating indicator with Stop, and the action
+engine has a global kill switch and dry-run/confirmation guardrails.
 
 ---
 
@@ -216,6 +219,33 @@ No key yet? Inaya still runs, and the chat shows a clear message asking you to a
 - **Settings:** Settings → Voice → Proactive conversation has an on/off switch and
   delay chips (Off / 45s / 2m / 5m).
 
+### 5c. Screen awareness, actions and scheduled tasks (opt-in)
+
+Open **Settings → Automation** to reach the Automation screen and the Permission &
+OEM Readiness screen.
+
+- **Screen awareness:** tap **Start** and accept the Android MediaProjection consent
+dialog. A foreground notification and, when overlay permission is granted, a floating
+`● Screen capture active · Tap to stop` indicator stay visible. **Capture now** saves a
+JPEG frame to the app cache and logs the time, size and any visible screen text read
+from the accessibility service. **Stop**, the notification action, the floating
+indicator, or the kill switch ends capture.
+- **Accessibility action engine:** supports `tap:<x>,<y>`, `tap <label>`, `scroll:<up|down>`,
+`back`, `type:<text>`, `open:<package|label>` and `capture` (saves a screen frame
+when screen capture is active). Guardrails: global kill switch
+(Volume Down 3 times quickly, or **Stop all**), dry-run mode (on by default) and
+confirmation for destructive steps (send, pay, delete, order, etc.), 8 s per-step
+timeout, max 20 steps per run, and loop protection after 3 identical steps.
+- **Scheduled tasks:** save a goal prompt, a local time (`HH:mm`), an optional target
+app package or name, and optional daily repeat. Alarms use `AlarmManager` with
+`setAndAllowWhileIdle`, and are restored after reboot. When a task fires, Inaya logs
+the result and posts a notification. If the device is locked, the kill switch is on,
+the accessibility service is off, or the OEM blocks background launch, Inaya logs a
+clear status instead of crashing.
+- **Readiness screen:** shows Accessibility, MediaProjection, Overlay, Battery
+Optimization and Notification status, with buttons to open the matching system
+settings and a refresh button.
+
 ### 6. Voice input
 
 - The mic button requests `RECORD_AUDIO`.
@@ -237,6 +267,12 @@ No key yet? Inaya still runs, and the chat shows a clear message asking you to a
 | `INTERNET` | Call the AI providers you configured. |
 | `RECORD_AUDIO` | Voice input through the system speech recognizer. |
 | `MODIFY_AUDIO_SETTINGS` | Audio playback for voice replies. |
+| `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Run opt-in screen capture with a visible notification and Stop action. |
+| `POST_NOTIFICATIONS` | Show the capture indicator notification and scheduled task alerts. |
+| `SYSTEM_ALERT_WINDOW` | Optional floating "screen capture active" indicator that stops capture when tapped. |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Let you allow reliable scheduled task alarms on OEM battery savers. |
+| `RECEIVE_BOOT_COMPLETED` | Restore saved scheduled tasks after a reboot. |
+| Accessibility service (not a normal permission) | Opt-in tap, scroll, back, text input, app launch and screen text reading. Must be enabled by you in Android Accessibility settings. |
 
 ---
 

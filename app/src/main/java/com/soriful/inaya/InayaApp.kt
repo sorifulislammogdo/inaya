@@ -3,6 +3,7 @@
 package com.soriful.inaya
 
 import android.app.Application
+import com.soriful.inaya.automation.AutomationNotifications
 import com.soriful.inaya.core.AppContainer
 
 class InayaApp : Application() {
@@ -11,6 +12,7 @@ class InayaApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AutomationNotifications.ensureChannels(this)
         container = AppContainer(this)
     }
 }

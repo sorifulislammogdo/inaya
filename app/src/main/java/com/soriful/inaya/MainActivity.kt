@@ -12,8 +12,10 @@ import androidx.compose.runtime.Composable
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.soriful.inaya.ui.AutomationRoute
 import com.soriful.inaya.ui.CallRoute
 import com.soriful.inaya.ui.MemoryManagerRoute
+import com.soriful.inaya.ui.ReadinessRoute
 import com.soriful.inaya.ui.SettingsRoute
 import com.soriful.inaya.ui.theme.InayaTheme
 
@@ -45,11 +47,22 @@ private fun InayaNavHost() {
         composable("settings") {
             SettingsRoute(
                 onBack = { nav.popBackStack() },
-                onOpenMemories = { nav.navigate("memory") }
+                onOpenMemories = { nav.navigate("memory") },
+                onOpenAutomation = { nav.navigate("automation") },
+                onOpenReadiness = { nav.navigate("readiness") }
             )
         }
         composable("memory") {
             MemoryManagerRoute(onBack = { nav.popBackStack() })
+        }
+        composable("automation") {
+            AutomationRoute(
+                onBack = { nav.popBackStack() },
+                onOpenReadiness = { nav.navigate("readiness") }
+            )
+        }
+        composable("readiness") {
+            ReadinessRoute(onBack = { nav.popBackStack() })
         }
     }
 }
