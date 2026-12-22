@@ -82,11 +82,11 @@ class AvatarController {
         postJs("InayaRig.wave();")
     }
 
-    fun setConfig(intensity: Float, lipSyncSensitivity: Float, idleSway: Boolean) {
+    fun setConfig(intensity: Float, lipSyncSensitivity: Float, idleSway: Boolean, lowMotion: Boolean = false) {
         val code = String.format(
             Locale.US,
-            "InayaRig.setConfig({intensity:%.3f, lipSensitivity:%.3f, idleSway:%s});",
-            intensity, lipSyncSensitivity, idleSway
+            "InayaRig.setConfig({intensity:%.3f, lipSensitivity:%.3f, idleSway:%s, lowMotion:%s});",
+            intensity, lipSyncSensitivity, idleSway, lowMotion
         )
         if (lastConfig == code) return
         lastConfig = code

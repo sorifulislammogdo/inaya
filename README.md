@@ -17,7 +17,7 @@ and realistic voice output with automatic local TTS fallback.
 | Area | What it does |
 | --- | --- |
 | Live avatar call screen | Top ~68% is the live rigged `inaya_avatar.svg` stage (WebView + JS/CSS value interpolation). Bottom ~32% is a compact Bangla/English chat and subtitle panel with mic and text input. |
-| Avatar rig | Idle breathing, hair sway, natural blinking, head yaw/pitch, real audio-amplitude lip-sync, and emotion gestures (`neutral`, `happy`, `shy`, `thinking`, `surprised`, hand wave). |
+| Avatar rig | Idle breathing, head tilt/nods, micro-framing sway, hair sway, natural blinking, mirrored dual-arm/hand speech gestures, playback-gated lip-sync, emotion gestures and a Low-motion / battery saver mode. |
 | Local memory | Room (SQLite) + FTS4 indexes. Facts, preferences, names, dates and periodic conversation summaries are saved on-device, searched locally, and injected into the LLM prompt. |
 | Memory Manager | View, search, add, edit, delete, export and import local memories, and review or clear chat history. |
 | LLM engine | Google Gemini, OpenRouter and Groq with **Auto mode** (health-aware ordering + failover on `429` / timeout / network / auth errors) and **Manual override** with free-text model IDs and preset chips. |
@@ -144,6 +144,18 @@ No key yet? Inaya still runs, and the chat shows a clear message asking you to a
   normalises it, and streams it to the avatar as the mouth opening level.
 - **Local TTS / decode failure:** a syllable-like synthetic envelope drives the
   mouth so speech always looks alive.
+- **Strict playback gate:** mouth and jaw opening use only the playback amplitude
+  value. Emotion changes lip width but never opens the mouth. `TtsManager` reports
+  speaking only after `MediaPlayer.start()` (or the local TTS `onStart` callback),
+  with a 90 ms start offset. The mouth stays closed between words and when idle.
+- **Framing and idle life:** torso breathing, gentle head tilt/nods, hair lag and a
+  small micro-framing sway move the whole subject inside the viewport.
+- **Dual arms and hands:** both arms share a relaxed mirrored idle pose with
+  shoulder-aware translation. During speech both hands get soft, asynchronous
+  micro-gestures, so neither arm is frozen or held up stiffly.
+- **Low-motion / battery saver:** Settings → Avatar & Motion → Low-motion / battery
+  saver caps the rig at 20 fps, softens motion, reduces framing sway, and swaps the
+  layered background gradients for a simple gradient to cut GPU paint cost.
 
 ### 3. Local memory
 

@@ -285,6 +285,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setAnimationIntensity(value: Float) = repo.setAnimationIntensity(value)
     fun setLipSyncSensitivity(value: Float) = repo.setLipSyncSensitivity(value)
     fun setIdleSway(enabled: Boolean) = repo.setIdleSway(enabled)
+    fun setLowMotion(enabled: Boolean) = repo.setLowMotion(enabled)
 
     // ----- Memory & storage -----
     fun clearChatHistory() {

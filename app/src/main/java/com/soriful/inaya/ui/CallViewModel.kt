@@ -110,7 +110,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             settingsRepo.settings.collect { s ->
-                avatar.setConfig(s.animationIntensity, s.lipSyncSensitivity, s.idleSway)
+                avatar.setConfig(s.animationIntensity, s.lipSyncSensitivity, s.idleSway, s.lowMotion)
                 _state.update { it.copy(muted = s.muted) }
                 if (s.proactiveEnabled != observedProactiveEnabled || s.proactiveIdleSeconds != observedProactiveIdle) {
                     observedProactiveEnabled = s.proactiveEnabled

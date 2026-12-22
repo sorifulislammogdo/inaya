@@ -32,6 +32,11 @@
     position: absolute; inset: 0; width: 100%; height: 100%;
     display: block; overflow: hidden;
   }
+  /* Low-motion / battery saver: simpler background, no large gradient repaint */
+  body.low-motion #stage {
+    background: linear-gradient(180deg, #f2ad7e 0%, #b9694a 55%, #24161a 100%);
+  }
+  body.low-motion #stage::before { display: none; }
   #vignette {
     position: absolute; inset: 0; pointer-events: none;
     background:
@@ -66,6 +71,7 @@
     intensity: 0.85,
     lipSensitivity: 1.0,
     idleSway: true,
+    lowMotion: false,
     targetFps: 34
   };
 
@@ -237,12 +243,15 @@
   function frame(now) {
     requestAnimationFrame(frame);
     var dt = (now - state.lastFrame) / 1000;
-    if (dt < 1 / (config.targetFps + 4)) return;    // light throttle for low-end devices
+    var fps = config.lowMotion ? Math.min(config.targetFps, 20) : config.targetFps;
+    if (dt < 1 / (fps + 4)) return;                 // light throttle for low-end devices
     if (!isFinite(dt) || dt > 0.25) dt = 0.05;
     state.lastFrame = now;
     var t = now / 1000;
-    var I = clamp(config.intensity, 0, 1.6);
+    var low = config.lowMotion ? 1 : 0;
+    var I = clamp(config.intensity, 0, 1.6) * (low ? 0.55 : 1);
     var swayOn = config.idleSway ? 1 : 0;
+    var frameOn = low ? 0.35 : 1;                    // reduced framing sway in low-motion mode
 
     // Amplitude smoothing: fast attack, softer release.
     var ampTarget = clamp(state.speaking ? state.amplitude * config.lipSensitivity : 0, 0, 1.35);
@@ -267,6 +276,9 @@
     var swayLag = Math.sin(t * TAU / 6.7 - 0.9) * swayOn;
     var micro = Math.sin(t * TAU / 2.9 + 0.4) * swayOn;
     var micro2 = Math.sin(t * TAU / 3.7 + 1.3) * swayOn;
+    var nod = Math.sin(t * TAU / 5.6 + 0.3) * swayOn;
+    var frameX = (sway * 2.2 + micro * 0.7) * I * frameOn;
+    var frameY = (breath2 * 1.1 + nod * 0.7) * I * frameOn;
     var listen = state.listening ? 1 : 0;
 
     if (hasAllLayers) {
@@ -278,8 +290,8 @@
       var yaw = (sway * 2.6 + micro * 0.9 + yawFromTime(t) * 0.8) * I * swayOn;
       var pitch = (breath2 * 1.5 - shy * 7 + thinking * 2.5 - surprised * 4 + listen * 2.0) * I;
       var roll = (swayLag * 1.3 + micro2 * 0.5 + shy * 6 - thinking * 4 + listen * 5) * I;
-      var headDX = yaw * 1.6 - thinking * 4;
-      var headDY = torsoY * 1.05 + pitch * 0.9 + (happy * Math.abs(Math.sin(t * TAU / 1.1)) * 1.6);
+      var headDX = yaw * 1.6 - thinking * 4 + frameX * 0.25;
+      var headDY = torsoY * 1.05 + pitch * 0.9 + nod * 0.9 * I + (happy * Math.abs(Math.sin(t * TAU / 1.1)) * 1.6);
       transRot(R["layer-head-group"], headDX, headDY, roll + yaw * 0.35, PIVOT.head[0], PIVOT.head[1]);
 
       // ----- neck follows the torso -----
@@ -319,11 +331,11 @@
           "rotate(" + round(browTilt, 100) + " " + PIVOT.browR[0] + " " + PIVOT.browR[1] + ") translate(" + round(thinking * -1.5, 100) + " " + round(-browLift * (1 + thinking * 0.35), 100) + ")");
       }
 
-      // ----- mouth: amplitude-driven lip-sync + emotion shape -----
-      var baseOpen = surprised * 0.55 + happy * 0.10 + thinking * 0.05 + amp * 0.95;
-      var open = clamp(baseOpen, 0, 1.15);
+      // ----- mouth: opening is strictly playback-driven (amp is 0 unless TTS audio is playing) -----
+      // Emotion only changes the lip shape width, never the open amount.
+      var open = clamp(amp * 0.98, 0, 1.15);
       var mouthSY = 0.06 + open * 0.92;
-      var mouthSX = 0.80 + open * 0.22 + happy * 0.22 - surprised * 0.18;
+      var mouthSX = 0.80 + open * 0.22 + happy * 0.20 - surprised * 0.16;
       // Closed neutral mouth is one clean shape. As the mouth opens, both lip lines
       // fade out quickly so no static horizontal seam shows across the open mouth.
       var lipLine = clamp(1 - open * 5, 0, 1);
@@ -361,24 +373,27 @@
       // get subtle coordinated speech micro-gestures so neither hand is stiff or raised.
       var armIdleL = (-sway * 0.45 + breath * 0.35) * I;
       var armIdleR = (sway * 0.45 + breath * 0.35) * I;
-      var armSpeakL = amp * (0.8 + 0.45 * Math.sin(t * TAU / 1.9));
-      var armSpeakR = amp * (0.8 + 0.45 * Math.sin(t * TAU / 2.3 + 0.8));
-      trans(R["layer-arm-left"], 0, torsoY * 0.6);
-      rot(R["layer-arm-left"], armIdleL - armSpeakL * 0.55, PIVOT.armL[0], PIVOT.armL[1]);
-      trans(R["layer-arm-right"], 0, torsoY * 0.6);
-      rot(R["layer-arm-right"], armIdleR + armSpeakR * 0.55 - waveEnv * 9.0, PIVOT.armR[0], PIVOT.armR[1]);
+      // Soft, asynchronous speech gestures across both shoulders; both stay grounded and low.
+      var armSpeakL = state.speaking ? amp * (0.9 + 0.5 * Math.sin(t * TAU / 1.9)) : 0;
+      var armSpeakR = state.speaking ? amp * (0.9 + 0.5 * Math.sin(t * TAU / 2.3 + 0.85)) : 0;
+      var shoulderDX = (sway * 0.5 - breath2 * 0.3) * I * frameOn;
+      transRot(R["layer-arm-left"], -shoulderDX - armSpeakL * 0.6, torsoY * 0.6 + armSpeakL * 0.35, armIdleL - armSpeakL * 0.55, PIVOT.armL[0], PIVOT.armL[1]);
+      transRot(R["layer-arm-right"], shoulderDX + armSpeakR * 0.6, torsoY * 0.6 + armSpeakR * 0.35, armIdleR + armSpeakR * 0.55 - waveEnv * 9.0, PIVOT.armR[0], PIVOT.armR[1]);
 
       var handIdleL = (-breath2 * 0.5 + micro * 0.35) * I;
       var handIdleR = (breath2 * 0.5 + micro2 * 0.35) * I;
-      var handSpeakL = state.speaking ? amp * (1.5 + 0.8 * Math.sin(t * 7.3)) : 0;
-      var handSpeakR = state.speaking ? amp * (1.5 + 0.8 * Math.sin(t * 6.7 + 1.1)) : 0;
-      rot(R["layer-hand-left"], handIdleL - handSpeakL, PIVOT.handL[0], PIVOT.handL[1]);
-      rot(R["layer-hand-right"], waveAngle + handIdleR + handSpeakR, PIVOT.handR[0], PIVOT.handR[1]);
+      var handSpeakL = state.speaking ? amp * (1.7 + 0.9 * Math.sin(t * 7.3)) : 0;
+      var handSpeakR = state.speaking ? amp * (1.7 + 0.9 * Math.sin(t * 6.7 + 1.1)) : 0;
+      var handDX = (sway * 0.8 + micro * 0.4) * I * frameOn;
+      var handDY = (breath * 0.6 + amp * 1.2) * I;
+      transRot(R["layer-hand-left"], -handDX - handSpeakL * 0.5, handDY + handSpeakL * 0.35, handIdleL - handSpeakL, PIVOT.handL[0], PIVOT.handL[1]);
+      transRot(R["layer-hand-right"], handDX + handSpeakR * 0.5, handDY + handSpeakR * 0.35, waveAngle + handIdleR + handSpeakR, PIVOT.handR[0], PIVOT.handR[1]);
 
-      // ----- speaking recoil: tiny overall pulse -----
+      // ----- speaking recoil + micro-framing sway within the viewport -----
       if (X.root) {
         var pulse = 1 + amp * 0.006;
-        setT(X.root, "translate(300 " + round(400 + torsoY * 0.4, 100) + ") scale(" + round(pulse, 1000) + " " + round(1 + (breath * 0.004 + amp * 0.006) * I, 1000) + ") translate(-300 -400)");
+        var rootScaleY = 1 + (breath * 0.004 + amp * 0.006) * (low ? 0.5 : 1);
+        setT(X.root, "translate(" + round(300 + frameX, 100) + " " + round(400 + torsoY * 0.4 + frameY, 100) + ") scale(" + round(pulse, 1000) + " " + round(rootScaleY, 1000) + ") translate(-300 -400)");
       }
     } else if (X.auto) {
       // Image mode: gentle life for a flat raster export.
@@ -417,14 +432,21 @@
       if (isFinite(Number(c.intensity))) config.intensity = clamp(Number(c.intensity), 0, 1.6);
       if (isFinite(Number(c.lipSensitivity))) config.lipSensitivity = clamp(Number(c.lipSensitivity), 0.2, 2.5);
       if (typeof c.idleSway === "boolean") config.idleSway = c.idleSway;
+      if (typeof c.lowMotion === "boolean") config.lowMotion = c.lowMotion;
       if (isFinite(Number(c.targetFps))) config.targetFps = clamp(Number(c.targetFps), 20, 60);
+      applyMotionClass();
     },
     getMode: function () { return state.mode; },
     refresh: function () { measure(); }
   };
 
+  function applyMotionClass() {
+    try { document.body.classList.toggle("low-motion", !!config.lowMotion); } catch (e) { /* ignore */ }
+  }
+
   // Boot.
   function boot() {
+    applyMotionClass();
     measure();
     if (window.ResizeObserver) {
       new ResizeObserver(function () { fit(); }).observe(stage);

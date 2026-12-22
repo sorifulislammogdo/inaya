@@ -4,6 +4,21 @@
 
 Focused update on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). No new providers or major features were added. All earlier PR #2 fixes stay in place.
 
+## Follow-up build: natural in-frame avatar movement
+
+Single-feature step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier PR #2 fixes, push-to-record, About sync and proactive check-ins stay intact. This step does not replace the avatar artwork; it improves the existing SVG rig motion.
+
+- **Frame-level idle and breathing:** torso breathing and head pitch/roll remain, plus gentle head nods (`nod` oscillator) and a micro-framing sway that moves the whole `avatar-root` slightly inside the viewport (`frameX` / `frameY`, scaled down in low-motion mode). Hair, neck and head follow with lag.
+- **Coordinated dual-arm and hand motion:** `layer-arm-left/right` and `layer-hand-left/right` now use combined translate+rotate (`transRot`) so the old translate was not overwritten by rotate. Both arms keep a relaxed mirrored idle pose, both shoulders lift/roll softly with breathing, and both hands get soft, asynchronous speech micro-gestures (`sin` phases offset, different frequencies) plus small translate. Wave stays limited to the greeting action and never becomes a stiff raised hand.
+- **Speech-locked lip and expression sync:** mouth opening is now strictly `amp * 0.98` from the playback audio amplitude. Emotion affects lip width only and no longer opens the mouth on its own. `TtsManager` reports speaking after `MediaPlayer.start()` / local TTS `onStart` with the 90 ms playback offset, so mouth and jaw stay closed before speech and between words. Closed neutral mouth is a clean curved lip shape; lip lines fade fast as the mouth opens, so no horizontal seam shows across an open mouth.
+- **Performance and controls:** new `Low-motion / battery saver` switch in Settings -> Avatar & Motion. Persisted as `lowMotion` in `AppSettings`. The rig reads `lowMotion` through `InayaRig.setConfig`, caps the loop at 20 fps, reduces motion intensity (~55%) and framing sway (~35%), and swaps the layered radial-gradient background for a simple gradient (`body.low-motion`) to cut GPU paint cost. Lip-sync still follows playback amplitude.
+- **About sync:** About -> Active capabilities now lists avatar intensity, lip-sync sensitivity, idle sway and low-motion state; Features in this build mentions the motion and low-motion mode.
+- **Files changed:** `app/src/main/assets/avatar/rig.html`, `ui/AvatarController.kt`, `data/Models.kt`, `data/SettingsRepository.kt`, `ui/SettingsViewModel.kt`, `ui/CallViewModel.kt`, `ui/SettingsScreen.kt`, `README.md`.
+- **Build status:** `assembleDebug` PASS, `assembleRelease` PASS. Rig script syntax checked with `node --check`.
+- **Release APK:** 12,526,999 bytes = 12.53 MB = 11.95 MiB (1,776 bytes larger than the previous audit build). versionCode 5, versionName 1.0.4. Signing v2/v3 true, same cert SHA-256.
+- **ABIs/assets unchanged:** `lib/arm64-v8a/libandroidx.graphics.path.so` (10,096), `lib/armeabi-v7a/libandroidx.graphics.path.so` (7,252); 4 assets (`inaya_avatar.svg` 11,673, `rig.html` 20,790, `baseline.prof` 7,651, `baseline.profm` 377); 176 ZIP entries, 45,710,247 bytes uncompressed. `classes*.dex`: 32,447,444 / 9,429,188 / 3,070,948.
+- **Runtime status:** not installed or viewed on a phone/emulator (none available here). Phone check needed for idle breathing/head nods/framing sway, both-hand speech motion, closed mouth before and between words, and Low-motion mode frame rate and look.
+
 ## Follow-up build: proactive / self-initiated conversation
 
 Single-feature step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier PR #2 fixes and the push-to-record flow stay in place. The full avatar rig was not changed.

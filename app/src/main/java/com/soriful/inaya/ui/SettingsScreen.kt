@@ -674,9 +674,16 @@ private fun AvatarTab(settings: com.soriful.inaya.data.AppSettings, vm: Settings
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
         SwitchRow(
             title = "Idle sway",
-            subtitle = "Gentle breathing, hair sway and head movement while Inaya is quiet.",
+            subtitle = "Gentle breathing, head tilt/nods, micro-framing sway and hair movement while Inaya is quiet.",
             checked = settings.idleSway,
             onChange = vm::setIdleSway
+        )
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        SwitchRow(
+            title = "Low-motion / battery saver",
+            subtitle = "Caps animation to 20 fps, softens motion, and uses a simpler background. Good for low-end or battery-saver phones.",
+            checked = settings.lowMotion,
+            onChange = vm::setLowMotion
         )
     }
 
@@ -748,6 +755,11 @@ private fun AboutTab(
         )
         HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
         CapabilityRow(
+            "Avatar motion",
+            "Intensity ${String.format(Locale.US, "%.2f", settings.animationIntensity)}× · lip-sync ${String.format(Locale.US, "%.2f", settings.lipSyncSensitivity)}× · idle sway ${if (settings.idleSway) "on" else "off"} · low-motion ${if (settings.lowMotion) "on (≤20 fps)" else "off"}"
+        )
+        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+        CapabilityRow(
             "Voice messages",
             "Record, pause/resume, then tap Send to transcribe and send. Cancel discards the recording. No auto-stop on silence."
         )
@@ -760,7 +772,8 @@ private fun AboutTab(
             "• Groq Whisper STT with multi-key rotation; Google device recognizer fallback\n" +
             "• Multi-provider chat routing: Gemini, OpenRouter, Groq, with multi-key and multi-model failover\n" +
             "• ElevenLabs TTS with 10,000 chars/month quota guard, per-key failover and local TTS fallback\n" +
-            "• Live avatar: playback-gated lip-sync, blinking, breathing, hand gestures and jaw motion\n" +
+            "• Live avatar: breathing, head tilt/nods, micro-framing sway, mirrored dual-arm/hand speech gestures, playback-gated lip-sync and jaw motion\n" +
+            "• Low-motion / battery saver avatar mode (20 fps cap, softer motion, simpler background)\n" +
             "• Local Room memory, memory manager and JSON backup/restore\n" +
             "• Encrypted on-device API key storage (EncryptedSharedPreferences)",
             color = InayaOnSurfaceDim,
