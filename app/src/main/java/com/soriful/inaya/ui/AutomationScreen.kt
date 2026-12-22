@@ -67,6 +67,7 @@ import com.soriful.inaya.accessibility.InayaAccessibilityService
 import com.soriful.inaya.automation.AccessibilityActionEngine
 import com.soriful.inaya.automation.AutomationLog
 import com.soriful.inaya.automation.KillSwitch
+import com.soriful.inaya.automation.TaskPlanner
 import com.soriful.inaya.screen.ScreenCaptureService
 import com.soriful.inaya.screen.ScreenCaptureState
 import com.soriful.inaya.tasks.ScheduledTask
@@ -99,6 +100,10 @@ fun AutomationRoute(
     var lastCapture by remember { mutableStateOf(ScreenCaptureService.lastCaptureSummary(context)) }
     var command by remember { mutableStateOf("") }
     var pendingConfirm by remember { mutableStateOf<String?>(null) }
+    var planRequest by remember { mutableStateOf("") }
+    var currentPlan by remember { mutableStateOf<TaskPlanner.TaskPlan?>(null) }
+    var showPlanConfirm by remember { mutableStateOf(false) }
+    var planResults by remember { mutableStateOf<List<String>>(emptyList()) }
     var showAddTask by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
 
@@ -135,6 +140,18 @@ fun AutomationRoute(
             refresh()
         } else {
             AutomationLog.log(context, "Screen capture consent cancelled")
+        }
+    }
+
+    fun runPlan(plan: TaskPlanner.TaskPlan, confirmed: Boolean) {
+        planResults = emptyList()
+        scope.launch {
+            val results = AccessibilityActionEngine.runSequence(context, plan.commands, confirmed)
+            planResults = results.mapIndexed { i, r ->
+                "${i + 1}. ${if (r.ok) "OK" else "BLOCKED"} · ${r.message}"
+            }
+            AutomationLog.log(context, "Plan finished: ${results.count { it.ok }}/${plan.steps.size} steps OK")
+            refresh()
         }
     }
 
@@ -304,6 +321,85 @@ fun AutomationRoute(
                 ) { Text("Run command") }
             }
 
+            CardBox(
+                "Multi-step task planner (dry-run preview)",
+                "Write a request with one command per line, or separate steps with ';', 'then' or '→'. Supported: open:<app>, tap:<x>,<y>, tap <label>, type:<text>, scroll:<up|down>, back, capture. Preview first, then run. Destructive steps need explicit confirmation."
+            ) {
+                OutlinedTextField(
+                    value = planRequest,
+                    onValueChange = { planRequest = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Automation request") },
+                    placeholder = { Text("open:com.whatsapp\ntap Search\ntype:hello\ntap Send") },
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val plan = TaskPlanner.plan(planRequest)
+                            currentPlan = plan
+                            planResults = emptyList()
+                            if (plan.steps.isEmpty()) {
+                                AutomationLog.log(context, "Dry-run preview: no steps found")
+                            } else {
+                                plan.steps.forEach { step -> AutomationLog.log(context, "Preview · ${step.previewLine()}") }
+                                plan.warnings.forEach { w -> AutomationLog.log(context, "Plan warning: $w") }
+                            }
+                        },
+                        enabled = planRequest.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Preview (dry run)", fontSize = 12.sp) }
+                    Button(
+                        onClick = {
+                            val plan = currentPlan ?: TaskPlanner.plan(planRequest).also { currentPlan = it }
+                            when {
+                                plan.steps.isEmpty() -> AutomationLog.log(context, "Plan not run: no steps found")
+                                !plan.canRun -> AutomationLog.log(context, "Plan not run: fix invalid steps first")
+                                plan.hasDestructive -> showPlanConfirm = true
+                                else -> runPlan(plan, confirmed = false)
+                            }
+                        },
+                        enabled = currentPlan != null,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Run plan", fontSize = 12.sp) }
+                }
+                currentPlan?.let { plan ->
+                    Text(
+                        text = "Dry-run preview · ${plan.steps.size} step(s)",
+                        color = InayaOnSurface,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (plan.steps.isEmpty()) {
+                        Text("No steps yet.", color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+                    }
+                    plan.steps.forEach { step ->
+                        Text(
+                            text = step.previewLine(),
+                            color = if (!step.valid) InayaError else if (step.destructive) InayaPeachSoft else InayaOnSurfaceDim,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    plan.warnings.forEach { warning ->
+                        Text("Warning: $warning", color = InayaError, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (plan.hasDestructive && dryRun) {
+                        Text(
+                            "Dry-run is ON: destructive steps stay blocked. Turn off dry-run and confirm to run them.",
+                            color = InayaOnSurfaceDim,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                if (planResults.isNotEmpty()) {
+                    Text("Last run", color = InayaOnSurface, fontWeight = FontWeight.Medium)
+                    planResults.forEach { line ->
+                        Text(line, color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
             CardBox("Scheduled tasks", "Saved tasks fire at the chosen local time. If the device is locked or the action is blocked, Inaya logs a clear status and shows a notification instead of crashing.") {
                 if (tasks.isEmpty()) {
                     Text("No scheduled tasks yet.", color = InayaOnSurfaceDim, style = MaterialTheme.typography.bodySmall)
@@ -363,6 +459,37 @@ fun AutomationRoute(
             },
             dismissButton = {
                 TextButton(onClick = { pendingConfirm = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showPlanConfirm) {
+        val plan = currentPlan
+        AlertDialog(
+            onDismissRequest = { showPlanConfirm = false },
+            title = { Text("Confirm plan") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("This plan has steps that can send, pay, submit or delete. Confirm that you want to run them.")
+                    plan?.destructiveSteps?.forEach { step ->
+                        Text(step.previewLine(), color = InayaError, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (dryRun) {
+                        Text(
+                            "Dry-run is ON, so destructive steps will still be blocked.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPlanConfirm = false
+                    if (plan != null) runPlan(plan, confirmed = true)
+                }) { Text("Run plan", color = InayaError) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPlanConfirm = false }) { Text("Cancel") }
             }
         )
     }

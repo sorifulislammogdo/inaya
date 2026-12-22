@@ -26,7 +26,9 @@ import kotlin.coroutines.resume
 object AccessibilityActionEngine {
     const val STEP_TIMEOUT_MS = 8000L
     const val MAX_STEPS = 20
-    private const val MAX_REPEAT = 3
+    const val MAX_RETRIES = 1
+    const val MAX_ATTEMPTS = MAX_RETRIES + 1
+    const val MAX_REPEAT = 3
 
     data class StepResult(
         val ok: Boolean,
@@ -126,11 +128,29 @@ object AccessibilityActionEngine {
                 out.add(StepResult(false, msg, needsConfirmation = !dryRun))
                 continue
             }
-            val result = withTimeoutOrNull(STEP_TIMEOUT_MS) {
-                execute(context, parsed.first, parsed.second)
-            } ?: StepResult(false, "Step timeout after ${STEP_TIMEOUT_MS} ms (${parsed.first})")
-            AutomationLog.log(context, (if (result.ok) "OK: " else "Blocked: ") + result.message)
-            out.add(result)
+            var result: StepResult? = null
+            var attempt = 0
+            while (attempt < MAX_ATTEMPTS) {
+                // Kill switch is checked before every step and every retry, so an abort is instant.
+                if (KillSwitch.isEngaged(context)) {
+                    val msg = "Blocked: kill switch is on"
+                    AutomationLog.log(context, msg)
+                    out.add(StepResult(false, msg))
+                    return out
+                }
+                attempt++
+                val tryResult = withTimeoutOrNull(STEP_TIMEOUT_MS) {
+                    execute(context, parsed.first, parsed.second)
+                } ?: StepResult(false, "Step timeout after ${STEP_TIMEOUT_MS} ms (${parsed.first})")
+                result = tryResult
+                if (tryResult.ok) break
+                if (attempt < MAX_ATTEMPTS) {
+                    AutomationLog.log(context, "Retry $attempt/$MAX_RETRIES for step: ${parsed.first}")
+                }
+            }
+            val finalResult = result ?: StepResult(false, "Step did not run (${parsed.first})")
+            AutomationLog.log(context, (if (finalResult.ok) "OK: " else "Blocked: ") + finalResult.message)
+            out.add(finalResult)
         }
         return out
     }

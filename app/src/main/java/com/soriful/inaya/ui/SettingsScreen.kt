@@ -736,7 +736,7 @@ private fun AutomationTab(
         "Opt-in tools that let Inaya look at the screen when you ask, run safe UI actions, and fire saved tasks at a set time."
     ) {
         Text(
-            text = "Screen awareness uses Android screen capture only after you grant consent. While active, a notification and a floating indicator show capture status, and you can stop it at any time. The action engine and scheduled tasks respect a kill switch and a dry-run/confirmation mode for destructive steps.",
+            text = "Screen awareness uses Android screen capture only after you grant consent. While active, a notification and a floating indicator show capture status, and you can stop it at any time. The action engine has a multi-step task planner with a dry-run preview, and it and scheduled tasks respect a kill switch, dry-run mode and explicit confirmation for destructive steps.",
             color = InayaOnSurfaceDim,
             style = MaterialTheme.typography.bodySmall
         )

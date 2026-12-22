@@ -248,6 +248,16 @@ when screen capture is active). Guardrails: global kill switch
 (Volume Down 3 times quickly, or **Stop all**), dry-run mode (on by default) and
 confirmation for destructive steps (send, pay, delete, order, etc.), 8 s per-step
 timeout, max 20 steps per run, and loop protection after 3 identical steps.
+- **Multi-step task planner + dry-run preview:** in the Automation screen, write a
+multi-step request with one command per line or separate steps with `;`, `then`
+or `→`. **Preview (dry run)** turns it into ordered steps and shows each target UI
+action (open app, tap text, tap coordinates, type, scroll, back, capture), the
+step timeout and retry cap, and marks every destructive step `[confirm]`. Nothing
+runs during preview. **Run plan** executes non-destructive steps only after a valid
+plan; if any step can send, pay, submit or delete, Inaya shows a confirmation
+dialog that lists those steps and waits for an explicit tap. Each step has an
+8 s timeout and at most 1 retry, the kill switch is checked before every step and
+every retry, and a repeated-step loop aborts the rest of the plan immediately.
 - **Scheduled tasks:** save a goal prompt, a local time (`HH:mm`), an optional target
 app package or name, and optional daily repeat. Alarms use `AlarmManager` with
 `setAndAllowWhileIdle`, and are restored after reboot. When a task fires, Inaya logs

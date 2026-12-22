@@ -1,5 +1,21 @@
 # Inaya Android — QA Build Audit (v1.0.4, versionCode 5)
 
+## Follow-up build: multi-step task planner + dry-run preview (step 2 of 5)
+
+Focused step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier fixes and features stay intact.
+
+- **Task planner:** new `automation/TaskPlanner.kt` splits a multi-step automation request into ordered steps (one per line, or separated by `;`, `then` or `→`; numbering and bullets are stripped; `type:` text is never split). Each `PlanStep` stores the command, parsed action, target, destructive flag, timeout and retry cap. Supported commands stay the existing action-engine grammar: `open:`, `tap:<x>,<y>`, `tap <label>`, `type:`, `scroll:<up|down>`, `back`, `capture`.
+- **Dry-run preview:** the Automation screen has a new "Multi-step task planner (dry-run preview)" card. **Preview (dry run)** builds the plan and shows each target UI action (open app, tap text, tap coordinates, type text, scroll, back, capture), the 8 s timeout and retry count per step, marks destructive steps `[confirm]` and invalid steps `[invalid]`, and logs the preview. Preview never executes anything. Plans are capped at 20 steps and warn on unknown steps, repeats over 3 and destructive steps.
+- **Explicit destructive confirmation:** if a plan has any step that can send, pay, submit or delete, **Run plan** opens a confirmation dialog that lists those steps and waits for an explicit tap. `confirmed = true` is passed only from that dialog. Dry-run mode still blocks destructive steps even when confirmed, as before.
+- **Retry caps and step timeouts:** `AccessibilityActionEngine` now has `MAX_RETRIES = 1` (2 attempts per step). Each attempt uses the existing 8 s `withTimeoutOrNull` timeout. A failed or timed-out step is retried once, then the failure is logged and the plan moves to the next step.
+- **Kill switch and loops:** the kill switch is checked before every step and before every retry, and aborts the rest of the run at once. Loop protection still aborts the remaining plan when the same step repeats more than 3 times. The plan preview warns about repeats before running. The single-command Run command flow is unchanged.
+- **New files:** `app/src/main/java/com/soriful/inaya/automation/TaskPlanner.kt`.
+- **Modified files:** `automation/AccessibilityActionEngine.kt` (retry cap, kill-switch check on retries), `ui/AutomationScreen.kt` (planner card, preview list, confirm dialog, last-run results), `ui/SettingsScreen.kt` (Automation tab text), `README.md`.
+- **Build status:** `assembleDebug` PASS, `assembleRelease` PASS, and the CI debug and release verification scripts pass locally (exit 0).
+- **Release APK:** 12,615,130 bytes = 12.62 MB = 12.03 MiB (15,875 bytes larger than the step 1 build). versionCode 5, versionName 1.0.4. Signing v1/v2/v3 verified with the release key `9c2a2258...`; debug key `ce825100...` unchanged.
+- **ABIs/assets unchanged:** `lib/arm64-v8a/libandroidx.graphics.path.so` (10,096), `lib/armeabi-v7a/libandroidx.graphics.path.so` (7,252); 4 assets (`inaya_avatar.svg` 11,673, `rig.html` 20,790, `baseline.prof` 7,650, `baseline.profm` 369); 177 ZIP entries, 45,980,402 bytes uncompressed. `classes*.dex`: 32,447,444 / 9,318,772 / 3,446,900.
+- **Runtime status:** not installed or tested on a phone/emulator (none available here). Phone checks needed for preview rendering, destructive-plan confirmation, retry/timeout behavior, loop abort and the kill switch during a plan run.
+
 ## Follow-up build: push-to-record voice messages + About metadata sync
 
 Focused update on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). No new providers or major features were added. All earlier PR #2 fixes stay in place.
