@@ -11,6 +11,7 @@ import com.soriful.inaya.data.SettingsRepository
 import com.soriful.inaya.data.LlmProvider
 import com.soriful.inaya.data.ProviderKey
 import com.soriful.inaya.llm.LlmEngine
+import com.soriful.inaya.profiles.AppRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -276,6 +277,19 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ----- App-aware context profiles -----
+    val appAwareEnabled: StateFlow<Boolean> = container.appProfiles.enabled
+    val defaultContextProfile: StateFlow<String> = container.appProfiles.defaultProfileId
+    val appRules: StateFlow<List<AppRule>> = container.appProfiles.rules
+
+    fun setAppAwareEnabled(enabled: Boolean) = container.appProfiles.setEnabled(enabled)
+    fun setDefaultContextProfile(profileId: String) = container.appProfiles.setDefaultProfile(profileId)
+    fun addAppRule(packageName: String, label: String, profileId: String) =
+        container.appProfiles.addOrUpdateRule(packageName, label, profileId)
+    fun setAppRuleEnabled(packageName: String, enabled: Boolean) =
+        container.appProfiles.setRuleEnabled(packageName, enabled)
+    fun removeAppRule(packageName: String) = container.appProfiles.removeRule(packageName)
 
     // ----- Proactive conversation -----
     fun setProactiveEnabled(enabled: Boolean) = repo.setProactiveEnabled(enabled)

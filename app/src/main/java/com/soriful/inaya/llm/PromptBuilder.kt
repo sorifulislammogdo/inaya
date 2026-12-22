@@ -9,7 +9,7 @@ import java.util.Locale
 object PromptBuilder {
 
     /** Builds the Inaya system prompt, including locally retrieved memories. */
-    fun system(memoryContext: String, replyLanguage: String = ""): String {
+    fun system(memoryContext: String, replyLanguage: String = "", profileHint: String = ""): String {
         val today = SimpleDateFormat("EEEE, d MMMM yyyy", Locale.US).format(Date())
         return buildString {
             append("You are Inaya, a warm, caring and playful AI companion who lives on the user's phone as a live video-call friend. ")
@@ -25,6 +25,11 @@ object PromptBuilder {
             append("4. Be affectionate but respectful. Never claim to be human. Never invent memories.\n")
             append("5. Use the remembered facts below only when they are relevant. If the user asks about something you do not remember, say so softly and ask.\n")
             append("6. When the user asks you to remember something, acknowledge it and repeat the fact briefly.\n")
+            if (profileHint.isNotBlank()) {
+                append("\nCurrent app context: ")
+                append(profileHint)
+                append("\n")
+            }
             if (memoryContext.isNotBlank()) {
                 append("\nThings you remember about the user (stored locally on their device):\n")
                 append(memoryContext)

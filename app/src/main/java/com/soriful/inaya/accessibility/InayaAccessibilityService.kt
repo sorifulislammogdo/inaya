@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.soriful.inaya.automation.AutomationLog
 import com.soriful.inaya.automation.KillSwitch
+import com.soriful.inaya.profiles.ForegroundAppTracker
 
 /**
  * Accessibility service that runs bounded UI actions (tap, scroll, back, text
@@ -31,18 +32,24 @@ class InayaAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Screen text is read on demand; events are not stored.
+        // Foreground app detection for app-aware profiles (only while this service is on).
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString()
+            if (!pkg.isNullOrBlank()) ForegroundAppTracker.update(this, pkg)
+        }
     }
 
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
         if (instance === this) instance = null
+        ForegroundAppTracker.clear()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        ForegroundAppTracker.clear()
         super.onDestroy()
     }
 

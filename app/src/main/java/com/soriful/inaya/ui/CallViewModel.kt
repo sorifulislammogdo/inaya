@@ -10,6 +10,8 @@ import com.soriful.inaya.data.db.MessageEntity
 import com.soriful.inaya.data.ReplyParser
 import com.soriful.inaya.llm.LlmException
 import com.soriful.inaya.llm.PromptBuilder
+import com.soriful.inaya.profiles.ContextProfile
+import com.soriful.inaya.profiles.ForegroundAppTracker
 import android.media.MediaRecorder
 import android.os.SystemClock
 import com.soriful.inaya.voice.GroqStt
@@ -136,6 +138,10 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         lastProactiveActivity = SystemClock.elapsedRealtime()
     }
 
+    /** Active context profile from the detected foreground app (safe default when unknown). */
+    private fun currentContextProfile(): ContextProfile =
+        container.appProfiles.resolve(ForegroundAppTracker.foregroundPackage.value)
+
     private fun restartProactiveIdleTimer() {
         proactiveJob?.cancel()
         proactiveJob = null
@@ -145,6 +151,11 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 delay(1000)
                 val s = settingsRepo.value
                 if (!s.proactiveEnabled) break
+                if (currentContextProfile().proactiveSuppressed) {
+                    // Media / chat profile: keep check-ins quiet.
+                    lastProactiveActivity = SystemClock.elapsedRealtime()
+                    continue
+                }
                 val st = _state.value
                 if (st.thinking || st.recording || st.transcribing || st.listening || avatarSpeaking || proactiveBusy) {
                     lastProactiveActivity = SystemClock.elapsedRealtime()
@@ -165,6 +176,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     private fun maybeOpenGreeting() {
         val s = settingsRepo.value
         if (!s.proactiveEnabled) return
+        if (currentContextProfile().proactiveSuppressed) return
         val st = _state.value
         if (st.thinking || st.recording || st.transcribing || st.listening || proactiveBusy) return
         if (proactiveCount >= MAX_PROACTIVE_PER_SESSION) return
@@ -189,6 +201,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         if (st.thinking || st.recording || st.transcribing || st.listening) return
         val s = settingsRepo.value
         if (!s.proactiveEnabled) return
+        if (currentContextProfile().proactiveSuppressed) return
         if (proactiveCount >= MAX_PROACTIVE_PER_SESSION) return
         val now = SystemClock.elapsedRealtime()
         if (kind == "idle" && now - lastProactiveAt < MIN_PROACTIVE_GAP_MS) return
@@ -202,6 +215,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 val (emotion, tagged) = ReplyParser.splitEmotion(raw)
                 val display = ReplyParser.stripTags(tagged).trim().ifEmpty { tagged.trim() }
                 if (!isValidProactive(display)) return@launch
+                if (currentContextProfile().proactiveSuppressed) return@launch
                 // Re-check guards: the user may have started recording or sent a message while we generated.
                 val cur = _state.value
                 if (cur.thinking || cur.recording || cur.transcribing || cur.listening) return@launch
@@ -253,7 +267,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { memoryRepo.buildContext(query) }.getOrDefault("")
         }
         val system = PromptBuilder.proactiveSystem(
-            baseSystem = PromptBuilder.system(memoryContext, replyLanguage),
+            baseSystem = PromptBuilder.system(memoryContext, replyLanguage, currentContextProfile().promptHint),
             kind = kind,
             avoid = avoid,
             replyLanguage = replyLanguage
@@ -558,7 +572,11 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 val memoryContext = withContext(Dispatchers.IO) {
                     runCatching { memoryRepo.buildContext(text) }.getOrDefault("")
                 }
-                val system = PromptBuilder.system(memoryContext, if (language == "bn") "Bangla" else "English")
+                val system = PromptBuilder.system(
+                    memoryContext,
+                    if (language == "bn") "Bangla" else "English",
+                    currentContextProfile().promptHint
+                )
                 val reply = container.llmEngine.generate(system, history, text)
                 val rawReply = reply.text.trim()
                 if (rawReply.isBlank() || rawReply.equals("null", ignoreCase = true) || rawReply.equals("undefined", ignoreCase = true)) {

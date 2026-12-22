@@ -9,6 +9,7 @@ import com.soriful.inaya.data.MemoryRepository
 import com.soriful.inaya.data.SettingsRepository
 import com.soriful.inaya.data.db.AppDatabase
 import com.soriful.inaya.llm.LlmEngine
+import com.soriful.inaya.profiles.AppProfiles
 import com.soriful.inaya.voice.TtsManager
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -16,6 +17,7 @@ import java.util.concurrent.TimeUnit
 /** Manual dependency container shared by all ViewModels. */
 class AppContainer(app: Application) {
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(app) }
+    val appProfiles: AppProfiles by lazy { AppProfiles(app) }
 
     val database: AppDatabase by lazy {
         Room.databaseBuilder(app, AppDatabase::class.java, "inaya.db").build()

@@ -219,6 +219,18 @@ No key yet? Inaya still runs, and the chat shows a clear message asking you to a
 - **Settings:** Settings → Voice → Proactive conversation has an on/off switch and
   delay chips (Off / 45s / 2m / 5m).
 
+### 5d. App-aware context profiles
+
+- **Detection:** when the opt-in accessibility service is on, `InayaAccessibilityService` reports
+  window changes to `ForegroundAppTracker`. System UI, keyboards and Inaya itself are ignored;
+  when Inaya is in front, the safe default profile applies.
+- **Profiles:** `Default` (normal chat and proactive check-ins), `Browser / Docs` (summary and
+  translation bias in the system prompt), and `Media / Chat` (short replies and proactive
+  check-ins suppressed).
+- **Settings:** Settings → Automation → App-aware profiles has a master switch, default profile
+  chips, a live "detected app / effective profile" line, per-app rule toggles (add, enable/disable,
+  remove), and a profile choice per app. Unknown apps use the safe default profile.
+
 ### 5c. Screen awareness, actions and scheduled tasks (opt-in)
 
 Open **Settings → Automation** to reach the Automation screen and the Permission &

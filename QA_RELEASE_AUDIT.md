@@ -4,6 +4,22 @@
 
 Focused update on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). No new providers or major features were added. All earlier PR #2 fixes stay in place.
 
+## Follow-up build: app-aware rules and context profiles (step 1 of 5)
+
+Focused step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier fixes and features stay intact.
+
+- **Foreground app detection (when permitted):** `InayaAccessibilityService` now reports `TYPE_WINDOW_STATE_CHANGED` package names to `ForegroundAppTracker`. System UI, phone, keyboards and Inaya's own package are ignored; when Inaya itself is in front the tracker resets to null so the safe default profile applies. No usage-stats permission is used; detection only works while the opt-in accessibility service is enabled.
+- **Context profiles:** new `profiles/AppProfiles.kt` with `ContextProfile.DEFAULT` (safe fallback), `BROWSER_DOCS` (summary/translation bias in the system prompt) and `MEDIA_CHAT` (short replies and proactive check-ins suppressed).
+- **Prompt bias:** `PromptBuilder.system` accepts an optional `profileHint` that is appended to the system prompt. Chat replies and proactive lines both use the active profile's hint.
+- **Proactive suppression:** `CallViewModel` reads the active profile for the app-open greeting, the idle timer loop and after generation. While the `Media / Chat` profile is active, check-ins stay quiet. `DEFAULT` and `Browser / Docs` keep normal proactive behavior.
+- **Settings:** Settings -> Automation -> App-aware profiles has a master switch, default profile chips, a live detected-app / effective-profile line, per-app rules with enable/disable switches, remove buttons, and an add-rule dialog (package name, display name, profile). Rules, master switch and default profile persist in `inaya_app_profiles` SharedPreferences. Safe default: `DEFAULT`; master off always resolves to `DEFAULT`.
+- **New files:** `app/src/main/java/com/soriful/inaya/profiles/AppProfiles.kt`.
+- **Modified files:** `core/AppContainer.kt` (profiles instance), `accessibility/InayaAccessibilityService.kt` (foreground tracking and clear on unbind), `llm/PromptBuilder.kt` (profile hint), `ui/CallViewModel.kt` (profile resolution, prompt hint, proactive suppression), `ui/SettingsViewModel.kt` (profile flows and setters), `ui/SettingsScreen.kt` (App-aware profiles section and add-rule dialog, About feature line), `README.md`.
+- **Build status:** `assembleDebug` PASS, `assembleRelease` PASS.
+- **Release APK:** 12,599,255 bytes = 12.60 MB = 12.01 MiB (10,324 bytes larger than the previous audit build). versionCode 5, versionName 1.0.4. Signing v2/v3 true, same cert SHA-256.
+- **ABIs/assets unchanged:** `lib/arm64-v8a/libandroidx.graphics.path.so` (10,096), `lib/armeabi-v7a/libandroidx.graphics.path.so` (7,252); 4 assets (`inaya_avatar.svg` 11,673, `rig.html` 20,790, `baseline.prof` 7,637, `baseline.profm` 370); 177 ZIP entries, 45,932,042 bytes uncompressed. `classes*.dex`: 32,447,444 / 9,481,592 / 3,235,732.
+- **Runtime status:** not installed or tested on a phone/emulator (none available here). Phone checks needed for foreground app switching with accessibility on, profile prompt bias, Media/Chat proactive suppression, and per-app rule toggles.
+
 ## Follow-up build: screen awareness, safe UI actions and scheduled tasks
 
 Major feature step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier fixes and features stay intact (null guard, Thinking..., push-to-record, About sync, Groq STT + fallback, ElevenLabs quota guard, multi-key/model pools, proactive check-in, avatar motion).

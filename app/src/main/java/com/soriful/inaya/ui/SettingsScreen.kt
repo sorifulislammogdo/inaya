@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -84,6 +85,9 @@ import com.soriful.inaya.data.LLM_PRESETS
 import com.soriful.inaya.data.ProviderKey
 import com.soriful.inaya.data.LlmProvider
 import com.soriful.inaya.data.VOICE_MODEL_PRESETS
+import com.soriful.inaya.profiles.AppRule
+import com.soriful.inaya.profiles.ContextProfile
+import com.soriful.inaya.profiles.ForegroundAppTracker
 import com.soriful.inaya.ui.theme.InayaBg
 import com.soriful.inaya.ui.theme.InayaError
 import com.soriful.inaya.ui.theme.InayaOnSurface
@@ -119,6 +123,10 @@ fun SettingsRoute(
     val busy by vm.busy.collectAsState()
     val memoryCount by vm.memoryCount.collectAsState()
     val messageCount by vm.messageCount.collectAsState()
+    val appAwareEnabled by vm.appAwareEnabled.collectAsState()
+    val defaultContextProfile by vm.defaultContextProfile.collectAsState()
+    val appRules by vm.appRules.collectAsState()
+    val foregroundPackage by ForegroundAppTracker.foregroundPackage.collectAsState()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var confirmClear by remember { mutableStateOf(false) }
@@ -193,7 +201,15 @@ fun SettingsRoute(
                         onClearChat = { confirmClear = true }
                     )
                     3 -> AvatarTab(settings, vm)
-                    4 -> AutomationTab(onOpenAutomation, onOpenReadiness)
+                    4 -> AutomationTab(
+                        onOpenAutomation = onOpenAutomation,
+                        onOpenReadiness = onOpenReadiness,
+                        appAwareEnabled = appAwareEnabled,
+                        defaultProfileId = defaultContextProfile,
+                        appRules = appRules,
+                        foregroundPackage = foregroundPackage,
+                        vm = vm
+                    )
                     else -> AboutTab(
                         settings = settings,
                         keys = keys,
@@ -702,8 +718,19 @@ private fun AvatarTab(settings: com.soriful.inaya.data.AppSettings, vm: Settings
 // ---------------------------------------------------------------------------
 // Tab 5: Automation & awareness
 // ---------------------------------------------------------------------------
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AutomationTab(onOpenAutomation: () -> Unit, onOpenReadiness: () -> Unit) {
+private fun AutomationTab(
+    onOpenAutomation: () -> Unit,
+    onOpenReadiness: () -> Unit,
+    appAwareEnabled: Boolean,
+    defaultProfileId: String,
+    appRules: List<AppRule>,
+    foregroundPackage: String?,
+    vm: SettingsViewModel
+) {
+    val context = LocalContext.current
+    var showAddRule by remember { mutableStateOf(false) }
     SectionCard(
         "Automation & awareness",
         "Opt-in tools that let Inaya look at the screen when you ask, run safe UI actions, and fire saved tasks at a set time."
@@ -720,6 +747,181 @@ private fun AutomationTab(onOpenAutomation: () -> Unit, onOpenReadiness: () -> U
             Text("Permission & OEM Readiness")
         }
     }
+
+    SectionCard(
+        "App-aware profiles",
+        "When the Accessibility service is on, Inaya reads the foreground app package and switches context profiles. Unknown apps and Inaya itself use the safe default profile."
+    ) {
+        SwitchRow(
+            title = "App-aware profiles",
+            subtitle = if (appAwareEnabled) "On" else "Off. The default profile always applies.",
+            checked = appAwareEnabled,
+            onChange = vm::setAppAwareEnabled
+        )
+        Text(
+            text = "Default profile (safe fallback)",
+            color = InayaOnSurface,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ContextProfile.entries.forEach { profile ->
+                FilterChip(
+                    selected = defaultProfileId == profile.id,
+                    onClick = { vm.setDefaultContextProfile(profile.id) },
+                    label = { Text(profile.label) }
+                )
+            }
+        }
+        Text(
+            text = ContextProfile.fromId(defaultProfileId).description,
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
+        )
+        val fgLabel = foregroundPackage?.let { pkg ->
+            runCatching {
+                context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
+            }.getOrDefault(pkg)
+        }
+        val effective = resolveContextProfile(appAwareEnabled, defaultProfileId, appRules, foregroundPackage)
+        Text(
+            text = if (foregroundPackage == null) {
+                "Detected app: none (Accessibility off or no app reported). Effective profile: ${effective.label}"
+            } else {
+                "Detected app: $fgLabel ($foregroundPackage). Effective profile: ${effective.label}"
+            },
+            color = InayaOnSurfaceDim,
+            style = MaterialTheme.typography.bodySmall
+        )
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        Text(
+            text = "Per-app rules",
+            color = InayaOnSurface,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        if (appRules.isEmpty()) {
+            Text(
+                text = "No per-app rules yet. Add a package name or app name, pick a profile, then use its toggle.",
+                color = InayaOnSurfaceDim,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        appRules.forEach { rule ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Switch(
+                    checked = rule.enabled,
+                    onCheckedChange = { vm.setAppRuleEnabled(rule.packageName, it) }
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(rule.label, color = InayaOnSurface, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "${rule.packageName} · ${ContextProfile.fromId(rule.profileId).label}",
+                        color = InayaOnSurfaceDim,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                IconButton(onClick = { vm.removeAppRule(rule.packageName) }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Remove app rule", tint = InayaError, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = { showAddRule = true },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        ) { Text("Add app rule") }
+    }
+
+    if (showAddRule) {
+        AddAppRuleDialog(
+            onDismiss = { showAddRule = false },
+            onSave = { pkg, label, profileId ->
+                if (pkg.isBlank()) false else {
+                    vm.addAppRule(pkg, label, profileId)
+                    true
+                }
+            }
+        )
+    }
+}
+
+private fun resolveContextProfile(
+    enabled: Boolean,
+    defaultProfileId: String,
+    rules: List<AppRule>,
+    foregroundPackage: String?
+): ContextProfile {
+    if (!enabled) return ContextProfile.DEFAULT
+    if (!foregroundPackage.isNullOrBlank()) {
+        val rule = rules.firstOrNull {
+            it.packageName.equals(foregroundPackage, ignoreCase = true) && it.enabled
+        }
+        if (rule != null) return ContextProfile.fromId(rule.profileId)
+    }
+    return ContextProfile.fromId(defaultProfileId)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddAppRuleDialog(
+    onDismiss: () -> Unit,
+    onSave: (String, String, String) -> Boolean
+) {
+    var pkg by remember { mutableStateOf("") }
+    var label by remember { mutableStateOf("") }
+    var profileId by remember { mutableStateOf(ContextProfile.DEFAULT.id) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add app rule") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = pkg,
+                    onValueChange = { pkg = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Package name (e.g. com.android.chrome)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Display name (optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Text("Profile", color = InayaOnSurface, style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ContextProfile.entries.forEach { profile ->
+                        FilterChip(
+                            selected = profileId == profile.id,
+                            onClick = { profileId = profile.id },
+                            label = { Text(profile.label) }
+                        )
+                    }
+                }
+                Text(
+                    ContextProfile.fromId(profileId).description,
+                    color = InayaOnSurfaceDim,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (onSave(pkg, label, profileId)) onDismiss()
+            }, enabled = pkg.isNotBlank()) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -793,6 +995,7 @@ private fun AboutTab(
 
     SectionCard("Features in this build", null) {
         Text(
+            "• App-aware context profiles: foreground app detection, safe default profile, per-app toggles, summary/translation bias and proactive suppression\n" +
             "• Proactive conversation: app-open greeting and idle follow-ups with session cap, cooldown, mute and quota guards\n" +
             "• Push-to-record voice messages with timer, pause/resume, Send and Cancel\n" +
             "• Groq Whisper STT with multi-key rotation; Google device recognizer fallback\n" +
