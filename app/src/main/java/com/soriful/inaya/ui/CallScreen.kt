@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.speech.RecognizerIntent
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -50,7 +52,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
@@ -68,21 +72,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -100,6 +111,9 @@ import com.soriful.inaya.ui.theme.InayaPeach
 import com.soriful.inaya.ui.theme.InayaPeachSoft
 import com.soriful.inaya.ui.theme.InayaSage
 import com.soriful.inaya.ui.theme.InayaSurfaceHi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -110,7 +124,40 @@ fun CallRoute(
 ) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val composerFocus = remember { FocusRequester() }
     var input by rememberSaveable { mutableStateOf("") }
+
+    val attachLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) {
+            vm.showBanner("No file selected.")
+            runCatching { composerFocus.requestFocus() }
+        } else {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) { readTextAttachment(context, uri) }
+                when (result) {
+                    is AttachmentResult.Ok -> {
+                        val room = (CallViewModel.MAX_MESSAGE_CHARS - input.length).coerceAtLeast(0)
+                        if (room <= 0) {
+                            vm.showBanner("Message is already at the ${CallViewModel.MAX_MESSAGE_CHARS} character limit.")
+                        } else {
+                            val add = result.text.take(room)
+                            input = if (input.isBlank()) add else input.trimEnd() + "\n" + add
+                            vm.showBanner(
+                                if (add.length < result.text.length) "File added (shortened to the message limit)."
+                                else "File added to the draft."
+                            )
+                        }
+                    }
+                    AttachmentResult.Unsupported -> vm.showBanner("Unsupported file format. Pick a plain text file (.txt, .md, .json, .csv).")
+                    AttachmentResult.TooLarge -> vm.showBanner("File is too large (max 64 KB).")
+                    AttachmentResult.Empty -> vm.showBanner("The selected file is empty.")
+                    AttachmentResult.Error -> vm.showBanner("Could not read that file. Try another file.")
+                }
+                runCatching { composerFocus.requestFocus() }
+            }
+        }
+    }
 
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -182,11 +229,23 @@ fun CallRoute(
         },
         onSend = {
             val text = input.trim()
-            if (text.isNotEmpty() && !state.thinking) {
+            if (text.isNotEmpty() && !state.thinking && text.length <= CallViewModel.MAX_MESSAGE_CHARS) {
                 vm.sendMessage(text)
                 input = ""
             }
         },
+        onAttach = {
+            runCatching { attachLauncher.launch(arrayOf("*/*")) }
+                .onFailure {
+                    vm.showBanner("No file picker is available on this device.")
+                    runCatching { composerFocus.requestFocus() }
+                }
+        },
+        onClearDraft = {
+            input = ""
+            runCatching { composerFocus.requestFocus() }
+        },
+        focusRequester = composerFocus,
         onMicClick = ::onMicClick,
         onStopRecording = vm::stopRecordingAndTranscribe,
         onPauseRecording = vm::pauseRecording,
@@ -207,6 +266,9 @@ private fun CallScreen(
     input: String,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
+    onAttach: () -> Unit = {},
+    onClearDraft: () -> Unit = {},
+    focusRequester: FocusRequester = remember { FocusRequester() },
     onMicClick: () -> Unit,
     onStopRecording: () -> Unit = {},
     onPauseRecording: () -> Unit = {},
@@ -298,6 +360,9 @@ private fun CallScreen(
             input = input,
             onInputChange = onInputChange,
             onSend = onSend,
+            onAttach = onAttach,
+            onClearDraft = onClearDraft,
+            focusRequester = focusRequester,
             onMicClick = onMicClick,
             onStopRecording = onStopRecording,
             onPauseRecording = onPauseRecording,
@@ -320,6 +385,26 @@ private fun CallScreen(
 private fun AvatarStage(avatar: AvatarController, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val html = remember(context) { buildRigHtml(context) }
+    // Lightweight fallback behind the rig so the stage is never a blank frame while it loads.
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(180.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(InayaPeach.copy(alpha = 0.22f), InayaPeach.copy(alpha = 0.04f), Color.Transparent)
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Inaya",
+                color = Color.White.copy(alpha = 0.35f),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -358,6 +443,7 @@ private fun AvatarStage(avatar: AvatarController, modifier: Modifier = Modifier)
             runCatching { view.destroy() }
         }
     )
+    }
 }
 
 private fun buildRigHtml(context: Context): String {
@@ -482,6 +568,9 @@ private fun ChatPanel(
     input: String,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
+    onAttach: () -> Unit = {},
+    onClearDraft: () -> Unit = {},
+    focusRequester: FocusRequester = remember { FocusRequester() },
     onMicClick: () -> Unit,
     onStopRecording: () -> Unit = {},
     onPauseRecording: () -> Unit = {},
@@ -492,6 +581,14 @@ private fun ChatPanel(
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    val renderable = state.messages.asReversed().filter { isRenderableMessage(it) }
+    // Auto-scroll lock: follow new messages only while the user is at the bottom.
+    val userAtBottom by remember { derivedStateOf { listState.firstVisibleItemIndex <= 1 } }
+    LaunchedEffect(renderable.size, state.thinking) {
+        if (userAtBottom && (renderable.isNotEmpty() || state.thinking)) {
+            runCatching { listState.animateScrollToItem(0) }
+        }
+    }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
@@ -520,7 +617,7 @@ private fun ChatPanel(
                 if (state.thinking) {
                     item(key = "typing") { TypingIndicator() }
                 }
-                items(items = state.messages.asReversed().filter { isRenderableMessage(it) }, key = { it.id }) { msg ->
+                items(items = renderable, key = { it.id }) { msg ->
                     MessageBubble(msg)
                 }
                 if (state.messages.isEmpty() && !state.thinking) {
@@ -570,14 +667,29 @@ private fun ChatPanel(
             } else if (state.transcribing) {
                 ProcessingBar(onCancel = onCancelRecording)
             }
+            val overLimit = input.length > CallViewModel.MAX_MESSAGE_CHARS
+            val nearLimit = input.length >= CallViewModel.MAX_MESSAGE_CHARS - 500
+            if (nearLimit) {
+                Text(
+                    text = if (overLimit)
+                        "Message is too long: ${input.length}/${CallViewModel.MAX_MESSAGE_CHARS}. Shorten it to send."
+                    else "${input.length}/${CallViewModel.MAX_MESSAGE_CHARS} characters",
+                    color = if (overLimit) com.soriful.inaya.ui.theme.InayaError else InayaOnSurfaceDim,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                )
+            }
             InputRow(
                 input = input,
                 onInputChange = onInputChange,
                 onSend = onSend,
+                onAttach = onAttach,
+                onClearDraft = onClearDraft,
+                focusRequester = focusRequester,
                 onMicClick = onMicClick,
                 listening = state.listening,
                 transcribing = state.transcribing,
-                canSend = input.isNotBlank() && !state.thinking
+                canSend = input.isNotBlank() && !state.thinking && !overLimit
             )
         }
     }
@@ -588,6 +700,9 @@ private fun InputRow(
     input: String,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
+    onAttach: () -> Unit = {},
+    onClearDraft: () -> Unit = {},
+    focusRequester: FocusRequester = remember { FocusRequester() },
     onMicClick: () -> Unit,
     listening: Boolean,
     transcribing: Boolean,
@@ -629,7 +744,31 @@ private fun InputRow(
         OutlinedTextField(
             value = input,
             onValueChange = onInputChange,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(focusRequester),
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (input.isNotEmpty()) {
+                        IconButton(onClick = onClearDraft, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear draft",
+                                tint = InayaOnSurfaceDim,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onAttach, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.AttachFile,
+                            contentDescription = "Attach text file",
+                            tint = InayaOnSurfaceDim,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            },
             placeholder = {
                 Text(
                     text = when {
@@ -699,19 +838,37 @@ private fun MessageBubble(msg: MessageEntity) {
             }
         }
 
-        "assistant" -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-            Surface(
-                color = InayaSurfaceHi,
-                contentColor = InayaOnSurface,
-                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 5.dp, bottomEnd = 18.dp),
-                modifier = Modifier.widthIn(max = 310.dp),
-                border = androidx.compose.foundation.BorderStroke(0.6.dp, Color.White.copy(alpha = 0.09f))
-            ) {
-                Text(
-                    text = msg.content,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+        "assistant" -> {
+            val clipboard = LocalClipboardManager.current
+            val context = LocalContext.current
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                Surface(
+                    color = InayaSurfaceHi,
+                    contentColor = InayaOnSurface,
+                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 5.dp, bottomEnd = 18.dp),
+                    modifier = Modifier.widthIn(max = 310.dp),
+                    border = androidx.compose.foundation.BorderStroke(0.6.dp, Color.White.copy(alpha = 0.09f))
+                ) {
+                    Text(
+                        text = msg.content,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(msg.content))
+                        android.widget.Toast.makeText(context, "Reply copied", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy reply",
+                        tint = InayaOnSurfaceDim,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
         }
 
@@ -842,6 +999,54 @@ private fun EmptyChatHint() {
     }
 }
 
+
+private sealed interface AttachmentResult {
+    data class Ok(val text: String) : AttachmentResult
+    object Unsupported : AttachmentResult
+    object TooLarge : AttachmentResult
+    object Empty : AttachmentResult
+    object Error : AttachmentResult
+}
+
+private const val MAX_ATTACHMENT_BYTES = 64 * 1024
+
+/** Reads a small plain-text file from a system picker Uri. Rejects binary and oversized files. */
+private fun readTextAttachment(context: Context, uri: Uri): AttachmentResult {
+    return try {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri).orEmpty().lowercase(Locale.US)
+        var name = ""
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) name = c.getString(0).orEmpty()
+            }
+        }
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val textMime = mime.startsWith("text/") || mime == "application/json" || mime == "application/xml" || mime == "application/x-yaml"
+        val textExt = ext in setOf("txt", "md", "markdown", "json", "csv", "log", "xml", "yaml", "yml", "ini")
+        if (!textMime && !textExt) return AttachmentResult.Unsupported
+        val bytes = resolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_ATTACHMENT_BYTES) return AttachmentResult.TooLarge
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } ?: return AttachmentResult.Error
+        // Binary files contain NUL bytes; plain text never does.
+        if (bytes.any { it == 0.toByte() }) return AttachmentResult.Unsupported
+        val text = bytes.toString(Charsets.UTF_8).trim()
+        if (text.isEmpty()) return AttachmentResult.Empty
+        AttachmentResult.Ok(text)
+    } catch (_: Exception) {
+        AttachmentResult.Error
+    }
+}
 
 private fun isRenderableMessage(msg: com.soriful.inaya.data.db.MessageEntity): Boolean {
     val content = msg.content.trim()

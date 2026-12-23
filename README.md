@@ -345,6 +345,17 @@ clear status instead of crashing.
 Optimization and Notification status, with buttons to open the matching system
 settings and a refresh button.
 
+### 7. UI & interaction
+
+- **Chat viewport:** the message list is a scrollable `LazyColumn` above a fixed composer. User bubbles are right-aligned in peach; Inaya replies are left-aligned in a dark surface, so the sender is clear at a glance. **Auto-scroll lock:** new messages and the "Thinking…" row scroll into view only while you are at the bottom; if you scroll up to read older messages, the view stays where you put it.
+- **Header & status:** the top-left pill shows the connection state (`Online`, `Thinking…`, `Speaking…`, `Listening…`) and the active provider/model under the name. A memory badge (shown only when memories exist) opens the Memory Manager, and the mute and settings buttons sit on the right.
+- **Avatar & media layer:** the local rig renders idle, listening, thinking, speaking and error/warning states through the avatar moods (`idle`, `thinking`, `warning`, `confirm`). A light brand placeholder sits behind the WebView so the stage is never a blank frame while the rig loads.
+- **Composer:** multi-line input (up to 4 lines) with a live character guard: a counter appears near the 4,000-character limit, turns red and blocks Send over the limit, and the Send button is disabled while a reply is in progress. If a reply fails, the error banner keeps a **Retry** action until you retry or dismiss it; Retry resends the last user message.
+- **Attachment picker:** the paperclip opens the standard Android system file picker (`OpenDocument`). Accepted files are small plain-text files (`.txt`, `.md`, `.json`, `.csv`, `.log`, `.xml`, `.yaml`, `.ini`, up to 64 KB) and are appended to the draft. A cancelled pick, an unsupported/binary format, an empty file or a read error each show a clear message, and focus returns to the composer in every case.
+- **Voice / STT fallback:** the screen shows explicit states: the mic turns into a spinner while listening/transcribing, the recording bar shows the timer with Pause/Resume/Send/Cancel, `Transcribing…` shows the processing bar with Cancel, and a fallback to device speech recognition or local TTS is announced in a banner.
+- **Quota & rate-limit banner:** provider errors are shortened to plain language with a next step — for example 429/quota becomes "The AI service is temporarily busy or over its limit. Wait a moment, then tap Retry." Bad keys and network problems get their own short messages. Prompts are never silently dropped: the failed turn stays visible and Retry is offered.
+- **Recovery actions:** non-destructive controls are available across phone and tablet sizes and Android skins: **Retry** on failed banners, **Copy** on every assistant reply (copies the reply text to the clipboard), and **Clear draft** (the X inside the composer) to empty the draft without sending. Voice recording can also be cancelled without sending.
+
 ### 6. Voice input
 
 - The mic button requests `RECORD_AUDIO`.

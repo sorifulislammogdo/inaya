@@ -1126,6 +1126,10 @@ private fun AboutTab(
             "• Avatar moods: idle, thinking, warning and confirm posture mapped to app state without changing lip-sync or dual-hand symmetry\n" +
             "• Action & API Failure Timeline: last screen state, selector misses and 429/timeout errors with provider, model and masked key hint\n" +
             "• Thermal governor: lowers avatar FPS, pauses background check-ins and slows screen capture on low battery or high heat\n" +
+            "• Chat UI: auto-scroll lock, scrolling viewport, sender/assistant bubbles, status/provider header " +
+            "• Composer guards: live character counter, Send disabled while busy or over limit, retry on failed send, copy reply, clear draft\n" +
+            "• Attachment picker: system file picker for small plain-text files with clear cancel/unsupported messages and focus return\n" +
+            "• Plain-language quota/rate-limit banners with manual Retry\n" +
             "• Encrypted on-device API key storage (EncryptedSharedPreferences)",
             color = InayaOnSurfaceDim,
             style = MaterialTheme.typography.bodySmall

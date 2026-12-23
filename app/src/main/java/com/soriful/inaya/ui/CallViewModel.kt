@@ -415,6 +415,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
     fun showBanner(message: String) {
         bannerJob?.cancel()
         _state.update { it.copy(banner = message) }
+        // A failed reply keeps its Retry action until the user retries or dismisses it.
+        if (_state.value.retryable) return
         bannerJob = viewModelScope.launch {
             delay(4500)
             _state.update { it.copy(banner = null) }
@@ -431,7 +433,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearBanner() {
         bannerJob?.cancel()
-        _state.update { it.copy(banner = null) }
+        _state.update { it.copy(banner = null, retryable = false) }
+        refreshAvatarMood()
     }
 
     fun toggleMute() {
@@ -625,7 +628,7 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
             showBanner("Inaya is still answering…")
             return
         }
-        if (rawText.length > 4000) {
+        if (rawText.length > MAX_MESSAGE_CHARS) {
             showBanner("Message is too long. Please shorten it.")
             return
         }
@@ -685,7 +688,8 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 val message = (e as? LlmException)?.message ?: e.message ?: "Something went wrong. Please try again."
-                val clean = if (message.isBlank() || message.equals("null", ignoreCase = true) || message.equals("undefined", ignoreCase = true)) "Something went wrong. Please try again." else message
+                val plain = if (message.isBlank() || message.equals("null", ignoreCase = true) || message.equals("undefined", ignoreCase = true)) "Something went wrong. Please try again." else message
+                val clean = plainErrorMessage(plain)
                 withContext(Dispatchers.IO) { runCatching { chatRepo.addMessage("error", clean) } }
                 _state.update { it.copy(thinking = false, emotion = "neutral", retryable = true) }
                 avatar.setEmotion("neutral")
@@ -771,7 +775,23 @@ class CallViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
     }
 
+    /** Turns provider errors into short plain-language lines with a clear next step. */
+    private fun plainErrorMessage(raw: String): String {
+        val lower = raw.lowercase()
+        return when {
+            "rate limit" in lower || "429" in lower || "too many requests" in lower ||
+                "quota" in lower || "overloaded" in lower || "resource exhausted" in lower ->
+                "The AI service is temporarily busy or over its limit. Wait a moment, then tap Retry."
+            "invalid api key" in lower || "401" in lower || "403" in lower || "api key" in lower ->
+                "The AI service did not accept the API key. Check your key in Settings → LLM, then tap Retry."
+            "no network" in lower || "timeout" in lower || "network error" in lower || "unknownhost" in lower ->
+                "Inaya could not reach the internet. Check your connection, then tap Retry."
+            else -> raw
+        }
+    }
+
     companion object {
+        const val MAX_MESSAGE_CHARS = 4000
         private const val MAX_PROACTIVE_PER_SESSION = 4
         private const val MIN_PROACTIVE_GAP_MS = 30_000L
         private const val OPEN_GREETING_DELAY_MS = 1500L

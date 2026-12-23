@@ -1,5 +1,21 @@
 # Inaya Android — QA Build Audit (v1.0.4, versionCode 5)
 
+## Follow-up build: UI & interaction states
+
+Focused step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier fixes and features stay intact.
+
+- **Chat viewport and scroll lock:** message list stays in a reverse `LazyColumn` above the fixed composer. User bubbles are right-aligned peach; assistant bubbles are left-aligned dark with a Copy icon button. A `derivedStateOf` check on `firstVisibleItemIndex` follows new messages and the "Thinking…" row only while the user is at the bottom; scrolling up locks the view position.
+- **Header and status:** existing status pill shows connection state (`Online`, `Thinking…`, `Speaking…`, `Listening…`) plus provider/model; memory badge opens Memory Manager, and mute/settings sit on the right.
+- **Avatar fallback:** a lightweight radial "Inaya" placeholder sits behind the WebView so the stage is not blank while the rig loads. Mood postures still map idle/thinking/warning/confirm.
+- **Composer guards:** live character counter appears near the 4,000-character limit (`CallViewModel.MAX_MESSAGE_CHARS`), turns red and blocks Send over the limit; Send stays disabled while a reply is in progress. Draft stays in the field when Send is blocked.
+- **Retry persistence:** failed-reply banners with `retryable = true` no longer auto-dismiss after 4.5 s; they stay until Retry or Dismiss. Dismiss clears `retryable`.
+- **Plain-language errors:** `plainErrorMessage` maps 429/rate-limit/quota/resource-exhausted to "The AI service is temporarily busy or over its limit. Wait a moment, then tap Retry."; bad key and network/timeout errors get short next-step lines.
+- **Attachment picker:** paperclip icon opens the system file picker (`ActivityResultContracts.OpenDocument`). Accepts small plain-text files (`.txt`, `.md`, `.markdown`, `.json`, `.csv`, `.log`, `.xml`, `.yaml`, `.yml`, `.ini`, or `text/*`/JSON/XML MIME), max 64 KB, rejects binary files with NUL bytes, appends text to the draft (truncated to the 4,000-character limit). Cancel, unsupported format, too large, empty and read errors each show a clear banner; focus returns to the composer in every case.
+- **Recovery actions:** Retry on failed banners, Copy on every assistant bubble (clipboard + "Reply copied" toast), Clear draft (X in composer) empties the draft without sending. Recording Cancel still discards voice input.
+- **Modified files:** `ui/CallScreen.kt` (attachment picker and text reader, scroll lock, character guard, copy reply, clear draft, avatar placeholder, attachment icons), `ui/CallViewModel.kt` (`MAX_MESSAGE_CHARS`, retry-persistent banner, `plainErrorMessage`, `clearBanner` resets `retryable`), `ui/SettingsScreen.kt` (About feature list), `README.md` (new `UI & interaction` section).
+- **Build status:** `assembleDebug` PASS, `assembleRelease` PASS (toolchain rebuilt: Temurin JDK 17, Android SDK platform 35, build-tools 35.0.0).
+- **Runtime status:** not installed or tested on a phone/emulator (none available here). Phone checks needed for scroll lock when scrolling up, attachment picker with cancel and unsupported formats, focus return to composer, character counter near 4,000, copy reply, clear draft, and retry-persistent error banner.
+
 ## Follow-up build: voice barge-in, avatar moods, failure timeline & thermal governor (step 5 of 5)
 
 Focused step on branch `freebuff/e897281ce2ec8384fe483a5a` (PR #2). All earlier fixes and features stay intact.
