@@ -7,8 +7,12 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.soriful.inaya.InayaApp
+import com.soriful.inaya.config.RemoteConfigData
 import com.soriful.inaya.data.SettingsRepository
+import com.soriful.inaya.data.LlmProvider
+import com.soriful.inaya.data.ProviderKey
 import com.soriful.inaya.llm.LlmEngine
+import com.soriful.inaya.profiles.AppRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -39,7 +43,33 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _keys = MutableStateFlow(loadKeys())
     val keys: StateFlow<Keys> = _keys.asStateFlow()
+
+    private val _keyPools = MutableStateFlow(loadKeyPools())
+    val keyPools: StateFlow<Map<LlmProvider, List<ProviderKey>>> = _keyPools.asStateFlow()
+
+    private val _modelLists = MutableStateFlow(loadModelLists())
+    val modelLists: StateFlow<Map<LlmProvider, List<String>>> = _modelLists.asStateFlow()
+
+    private val _elevenLabsPool = MutableStateFlow(repo.elevenLabsKeyPool())
+    val elevenLabsPool: StateFlow<List<ProviderKey>> = _elevenLabsPool.asStateFlow()
+
+    private val _groqSttModel = MutableStateFlow(repo.groqSttModel())
+    val groqSttModel: StateFlow<String> = _groqSttModel.asStateFlow()
+
+    private val remote = container.remoteConfig
+    val remoteConfig: StateFlow<RemoteConfigData> = remote.config
+    val remoteUrl: StateFlow<String> = remote.url
+    val remoteEnabled: StateFlow<Boolean> = remote.enabled
+    val remoteStatus: StateFlow<String> = remote.status
+    val remoteLoading: StateFlow<Boolean> = remote.loading
+
     private val saveJobs = HashMap<String, Job>()
+
+    init {
+        viewModelScope.launch {
+            runCatching { remote.fetchIfStale() }
+        }
+    }
 
     sealed class RoutingTest {
         data object Idle : RoutingTest()
@@ -73,11 +103,81 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         elevenlabs = repo.getSecret(SettingsRepository.KEY_ELEVENLABS)
     )
 
+    private fun loadKeyPools(): Map<LlmProvider, List<ProviderKey>> {
+        return LlmProvider.entries.associateWith { repo.apiKeyPool(it) }
+    }
+
+    private fun loadModelLists(): Map<LlmProvider, List<String>> {
+        return LlmProvider.entries.associateWith { repo.modelList(it) }
+    }
+
     // ----- Keys (debounced encrypted save) -----
     fun onGeminiKey(value: String) = updateKey(SettingsRepository.KEY_GEMINI, value, _keys.value.copy(gemini = value))
     fun onOpenRouterKey(value: String) = updateKey(SettingsRepository.KEY_OPENROUTER, value, _keys.value.copy(openrouter = value))
     fun onGroqKey(value: String) = updateKey(SettingsRepository.KEY_GROQ, value, _keys.value.copy(groq = value))
     fun onElevenLabsKey(value: String) = updateKey(SettingsRepository.KEY_ELEVENLABS, value, _keys.value.copy(elevenlabs = value))
+
+    // ----- Multi-key pool management -----
+    fun addProviderKey(provider: LlmProvider, value: String) {
+        val v = value.trim()
+        if (v.isEmpty()) return
+        val current = _keyPools.value[provider].orEmpty()
+        val updated = current + ProviderKey(id = java.util.UUID.randomUUID().toString(), value = v, enabled = true)
+        _keyPools.value = _keyPools.value + (provider to updated)
+        persistKeyPool(provider, updated)
+    }
+
+    fun removeProviderKey(provider: LlmProvider, id: String) {
+        val updated = _keyPools.value[provider].orEmpty().filter { it.id != id }
+        _keyPools.value = _keyPools.value + (provider to updated)
+        persistKeyPool(provider, updated)
+    }
+
+    fun toggleProviderKey(provider: LlmProvider, id: String, enabled: Boolean) {
+        val updated = _keyPools.value[provider].orEmpty().map {
+            if (it.id == id) it.copy(enabled = enabled) else it
+        }
+        _keyPools.value = _keyPools.value + (provider to updated)
+        persistKeyPool(provider, updated)
+    }
+
+    private fun persistKeyPool(provider: LlmProvider, keys: List<ProviderKey>) {
+        viewModelScope.launch(Dispatchers.IO) { repo.setApiKeyPool(provider, keys) }
+    }
+
+    // ----- Multi-model management -----
+    fun addProviderModel(provider: LlmProvider, model: String) {
+        val m = model.trim()
+        if (m.isEmpty()) return
+        repo.addModel(provider, m)
+        _modelLists.value = _modelLists.value + (provider to repo.modelList(provider))
+    }
+
+    fun removeProviderModel(provider: LlmProvider, model: String) {
+        repo.removeModel(provider, model)
+        _modelLists.value = _modelLists.value + (provider to repo.modelList(provider))
+    }
+
+    // ----- ElevenLabs key pool -----
+    fun addElevenLabsKey(value: String) {
+        val v = value.trim()
+        if (v.isEmpty()) return
+        val updated = _elevenLabsPool.value + ProviderKey(id = java.util.UUID.randomUUID().toString(), value = v, enabled = true)
+        _elevenLabsPool.value = updated
+        viewModelScope.launch(Dispatchers.IO) { repo.setElevenLabsKeyPool(updated) }
+    }
+
+    fun removeElevenLabsKey(id: String) {
+        val updated = _elevenLabsPool.value.filter { it.id != id }
+        _elevenLabsPool.value = updated
+        viewModelScope.launch(Dispatchers.IO) { repo.setElevenLabsKeyPool(updated) }
+    }
+
+    fun toggleElevenLabsKey(id: String, enabled: Boolean) {
+        val updated = _elevenLabsPool.value.map { if (it.id == id) it.copy(enabled = enabled) else it }
+        _elevenLabsPool.value = updated
+        viewModelScope.launch(Dispatchers.IO) { repo.setElevenLabsKeyPool(updated) }
+    }
 
     private fun updateKey(secretName: String, value: String, newState: Keys) {
         _keys.value = newState
@@ -113,6 +213,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setUseEmotionTags(enabled: Boolean) = repo.setUseEmotionTags(enabled)
     fun setLocalTtsFallback(enabled: Boolean) = repo.setLocalTtsFallback(enabled)
     fun setVoiceModel(value: String) = repo.setVoiceModel(value)
+    fun setGroqSttModel(value: String) {
+        repo.setGroqSttModel(value)
+        _groqSttModel.value = repo.groqSttModel()
+    }
     fun setVoiceId(value: String) = repo.setVoiceId(value)
 
     fun fetchModels() {
@@ -188,10 +292,36 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ----- App-aware context profiles -----
+    val appAwareEnabled: StateFlow<Boolean> = container.appProfiles.enabled
+    val defaultContextProfile: StateFlow<String> = container.appProfiles.defaultProfileId
+    val appRules: StateFlow<List<AppRule>> = container.appProfiles.rules
+
+    fun setAppAwareEnabled(enabled: Boolean) = container.appProfiles.setEnabled(enabled)
+    fun setDefaultContextProfile(profileId: String) = container.appProfiles.setDefaultProfile(profileId)
+    fun addAppRule(packageName: String, label: String, profileId: String) =
+        container.appProfiles.addOrUpdateRule(packageName, label, profileId)
+    fun setAppRuleEnabled(packageName: String, enabled: Boolean) =
+        container.appProfiles.setRuleEnabled(packageName, enabled)
+    fun removeAppRule(packageName: String) = container.appProfiles.removeRule(packageName)
+
+    // ----- Remote config (optional) -----
+    fun setRemoteUrl(value: String) = remote.setUrl(value)
+    fun setRemoteEnabled(enabled: Boolean) = remote.setEnabled(enabled)
+    fun fetchRemoteConfig() {
+        viewModelScope.launch { remote.fetchNow() }
+    }
+    fun setPromptProfile(id: String) = repo.setPromptProfileId(id)
+
+    // ----- Proactive conversation -----
+    fun setProactiveEnabled(enabled: Boolean) = repo.setProactiveEnabled(enabled)
+    fun setProactiveIdleSeconds(seconds: Int) = repo.setProactiveIdleSeconds(seconds)
+
     // ----- Avatar -----
     fun setAnimationIntensity(value: Float) = repo.setAnimationIntensity(value)
     fun setLipSyncSensitivity(value: Float) = repo.setLipSyncSensitivity(value)
     fun setIdleSway(enabled: Boolean) = repo.setIdleSway(enabled)
+    fun setLowMotion(enabled: Boolean) = repo.setLowMotion(enabled)
 
     // ----- Memory & storage -----
     fun clearChatHistory() {

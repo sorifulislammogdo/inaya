@@ -23,6 +23,7 @@ class AvatarController {
     private var lastSpeaking: Boolean? = null
     private var lastListening: Boolean? = null
     private var lastEmotion: String? = null
+    private var lastMood: String? = null
     private var lastConfig: String? = null
 
     fun attach(view: WebView) {
@@ -33,6 +34,7 @@ class AvatarController {
             lastSpeaking = null
             lastListening = null
             lastEmotion = null
+            lastMood = null
             lastConfig = null
         }
     }
@@ -49,6 +51,7 @@ class AvatarController {
         lastSpeaking?.let { v -> lastSpeaking = null; setSpeaking(v) }
         lastListening?.let { v -> lastListening = null; setListening(v) }
         lastEmotion?.let { v -> lastEmotion = null; setEmotion(v) }
+        lastMood?.let { v -> lastMood = null; setMood(v) }
         lastConfig?.let { c -> lastConfig = null; postJs(c) }
     }
 
@@ -78,19 +81,39 @@ class AvatarController {
         postJs("InayaRig.setEmotion('$clean');")
     }
 
+    /** Sets the mood posture: idle, thinking, warning or confirm. Mood never changes lip-sync. */
+    fun setMood(mood: String) {
+        val clean = mood.lowercase(Locale.US).filter { it.isLetter() }
+        if (clean !in MOODS) return
+        if (lastMood == clean) return
+        lastMood = clean
+        postJs("InayaRig.setMood('$clean');")
+    }
+
     fun wave() {
         postJs("InayaRig.wave();")
     }
 
-    fun setConfig(intensity: Float, lipSyncSensitivity: Float, idleSway: Boolean) {
+    fun setConfig(
+        intensity: Float,
+        lipSyncSensitivity: Float,
+        idleSway: Boolean,
+        lowMotion: Boolean = false,
+        targetFps: Int = 34
+    ) {
+        val fps = targetFps.coerceIn(12, 60)
         val code = String.format(
             Locale.US,
-            "InayaRig.setConfig({intensity:%.3f, lipSensitivity:%.3f, idleSway:%s});",
-            intensity, lipSyncSensitivity, idleSway
+            "InayaRig.setConfig({intensity:%.3f, lipSensitivity:%.3f, idleSway:%s, lowMotion:%s, targetFps:%d});",
+            intensity, lipSyncSensitivity, idleSway, lowMotion, fps
         )
         if (lastConfig == code) return
         lastConfig = code
         postJs(code)
+    }
+
+    companion object {
+        private val MOODS = setOf("idle", "thinking", "warning", "confirm")
     }
 
     private fun postJs(code: String) {

@@ -87,19 +87,14 @@
       </g>
     </g>
 
-    <!-- 3. Right arm (screen right, raised, waves) -->
+    <!-- 3. Right arm (screen right, relaxed, mirrors left) -->
     <g id="layer-arm-right">
-      <path d="M 438 556 L 520 640" fill="none" stroke="#F4C6AA" stroke-width="44" stroke-linecap="round"/>
-      <path d="M 520 640 L 512 520" fill="none" stroke="#F6CCB2" stroke-width="36" stroke-linecap="round"/>
-      <path d="M 434 550 L 494 610" fill="none" stroke="url(#sleeveGrad)" stroke-width="58" stroke-linecap="round"/>
+      <path d="M 434 554 L 496 652" fill="none" stroke="#F4C6AA" stroke-width="44" stroke-linecap="round"/>
+      <path d="M 496 652 L 504 792" fill="none" stroke="#F6CCB2" stroke-width="36" stroke-linecap="round"/>
+      <path d="M 430 548 L 470 622" fill="none" stroke="url(#sleeveGrad)" stroke-width="58" stroke-linecap="round"/>
       <g id="layer-hand-right">
-        <path d="M 490 486 L 470 452" fill="none" stroke="#F6CCB2" stroke-width="15" stroke-linecap="round"/>
-        <path d="M 497 462 L 487 416" fill="none" stroke="#F6CCB2" stroke-width="14" stroke-linecap="round"/>
-        <path d="M 509 458 L 504 402" fill="none" stroke="#F6CCB2" stroke-width="14" stroke-linecap="round"/>
-        <path d="M 522 460 L 526 406" fill="none" stroke="#F6CCB2" stroke-width="14" stroke-linecap="round"/>
-        <path d="M 534 468 L 546 426" fill="none" stroke="#F6CCB2" stroke-width="13" stroke-linecap="round"/>
-        <ellipse cx="512" cy="480" rx="27" ry="32" transform="rotate(-6 512 480)" fill="#F6CCB2"/>
-        <ellipse cx="512" cy="512" rx="15" ry="18" fill="#F6CCB2"/>
+        <ellipse cx="505" cy="800" rx="24" ry="30" fill="#F6CCB2"/>
+        <path d="M 524 786 L 536 812" fill="none" stroke="#F6CCB2" stroke-width="14" stroke-linecap="round"/>
       </g>
     </g>
 
@@ -131,7 +126,9 @@
       <!-- face -->
       <path d="M 300 148 C 366 148 408 196 408 264 C 408 320 380 362 340 386 C 322 397 310 402 300 402 C 290 402 278 397 260 386 C 220 362 192 320 192 264 C 192 196 234 148 300 148 Z" fill="url(#skinGrad)"/>
       <path d="M 200 250 C 216 190 256 160 300 158 C 344 160 384 190 400 250 C 380 204 344 180 300 180 C 256 180 220 204 200 250 Z" fill="#E3A98E" opacity="0.45"/>
-      <path d="M 300 402 C 290 402 278 397 260 386 C 276 394 290 398 300 398 C 310 398 324 394 340 386 C 322 397 310 402 300 402 Z" fill="#E0A78B" opacity="0.6"/>
+      <g id="jaw-chin">
+        <path d="M 300 402 C 290 402 278 397 260 386 C 276 394 290 398 300 398 C 310 398 324 394 340 386 C 322 397 310 402 300 402 Z" fill="#E0A78B" opacity="0.6"/>
+      </g>
 
       <!-- brows -->
       <g id="layer-brows">

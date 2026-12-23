@@ -53,7 +53,11 @@ data class AppSettings(
     val animationIntensity: Float = 0.85f,
     val lipSyncSensitivity: Float = 1.0f,
     val idleSway: Boolean = true,
-    val muted: Boolean = false
+    val lowMotion: Boolean = false,
+    val muted: Boolean = false,
+    val proactiveEnabled: Boolean = true,
+    val proactiveIdleSeconds: Int = 120,
+    val promptProfileId: String = ""
 ) {
     fun modelFor(provider: LlmProvider): String = when (provider) {
         LlmProvider.GEMINI -> modelGemini

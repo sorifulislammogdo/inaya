@@ -13,14 +13,17 @@ import kotlinx.coroutines.flow.Flow
 interface InayaDao {
 
     // ---------- Memories ----------
-    @Query("SELECT * FROM memories ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM memories ORDER BY pinned DESC, updatedAt DESC")
     fun observeMemories(): Flow<List<MemoryEntity>>
 
     @Query("SELECT COUNT(*) FROM memories")
     fun observeMemoryCount(): Flow<Int>
 
-    @Query("SELECT * FROM memories ORDER BY updatedAt DESC LIMIT :limit")
+    @Query("SELECT * FROM memories ORDER BY pinned DESC, updatedAt DESC LIMIT :limit")
     suspend fun recentMemories(limit: Int): List<MemoryEntity>
+
+    @Query("SELECT * FROM memories WHERE pinned = 1 ORDER BY updatedAt DESC LIMIT :limit")
+    suspend fun pinnedMemories(limit: Int): List<MemoryEntity>
 
     @Query("SELECT * FROM memories WHERE category = :category ORDER BY updatedAt DESC LIMIT :limit")
     suspend fun memoriesByCategory(category: String, limit: Int): List<MemoryEntity>
@@ -39,13 +42,13 @@ interface InayaDao {
 
     @Query(
         "SELECT m.* FROM memories m JOIN memories_fts f ON m.id = f.rowid " +
-            "WHERE memories_fts MATCH :match ORDER BY m.updatedAt DESC LIMIT :limit"
+            "WHERE memories_fts MATCH :match ORDER BY m.pinned DESC, m.updatedAt DESC LIMIT :limit"
     )
     suspend fun searchMemoryFts(match: String, limit: Int): List<MemoryEntity>
 
     @Query(
         "SELECT m.* FROM memories m WHERE lower(m.content) LIKE :like OR lower(m.category) LIKE :like " +
-            "ORDER BY m.updatedAt DESC LIMIT :limit"
+            "ORDER BY m.pinned DESC, m.updatedAt DESC LIMIT :limit"
     )
     suspend fun searchMemoryLike(like: String, limit: Int): List<MemoryEntity>
 

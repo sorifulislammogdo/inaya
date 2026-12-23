@@ -171,11 +171,27 @@ jobs:
                   check(p.get(A + "exported") in (None, "false"), "provider is exported: " + str(p.get(A + "name")))
 
               for s in app.findall("service"):
-                  check(s.get(A + "exported") in (None, "false"), "unexpected exported service: " + str(s.get(A + "name")))
+                  if s.get(A + "exported") == "true":
+                      name = s.get(A + "name")
+                      if name == "com.soriful.inaya.notifications.InayaNotificationListenerService":
+                          # System-bound notification listener must be exported with the system bind permission.
+                          check(s.get(A + "permission") == "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE", "notification listener without bind permission: " + str(name))
+                          actions = {x.get(A + "name") for f in s.findall("intent-filter") for x in f.findall("action")}
+                          check(actions == {"android.service.notification.NotificationListenerService"}, "unexpected notification listener actions: %s" % sorted(actions))
+                      else:
+                          check(False, "unexpected exported service: " + str(name))
+                  else:
+                      check(s.get(A + "exported") in (None, "false"), "unexpected exported service: " + str(s.get(A + "name")))
 
               for r in app.findall("receiver"):
                   if r.get(A + "exported") == "true":
-                      check(r.get(A + "permission") == "android.permission.DUMP", "exported receiver without DUMP permission: " + str(r.get(A + "name")))
+                      name = r.get(A + "name")
+                      if name == "com.soriful.inaya.tasks.BootReceiver":
+                          # BootReceiver only handles the protected system BOOT_COMPLETED broadcast.
+                          actions = {x.get(A + "name") for f in r.findall("intent-filter") for x in f.findall("action")}
+                          check(actions == {"android.intent.action.BOOT_COMPLETED"}, "unexpected BootReceiver actions: %s" % sorted(actions))
+                      else:
+                          check(r.get(A + "permission") == "android.permission.DUMP", "exported receiver without DUMP permission: " + str(name))
 
           declared = {p.get(A + "name"): p.get(A + "protectionLevel") for p in root.findall("permission")}
           check(set(declared) == {"com.soriful.inaya.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}, "unexpected declared permissions: %s" % sorted(declared))
@@ -185,6 +201,13 @@ jobs:
               "android.permission.INTERNET",
               "android.permission.RECORD_AUDIO",
               "android.permission.MODIFY_AUDIO_SETTINGS",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.SYSTEM_ALERT_WINDOW",
+              "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+              "android.permission.RECEIVE_BOOT_COMPLETED",
+              # Declared automatically by androidx.core for dynamic receivers on Android 13+.
               "com.soriful.inaya.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
           }
           check(requested == allowed, "unexpected uses-permission set: %s" % sorted(requested))
@@ -193,7 +216,7 @@ jobs:
               for e in errors:
                   print("Manifest check failed:", e)
               sys.exit(1)
-          print("manifest OK: release build, testOnly=false, extractNativeLibs=true, launcher exported, provider/service not exported, only DUMP receiver exported, permissions unchanged")
+          print("manifest OK: release build, testOnly=false, extractNativeLibs=true, launcher exported, provider/service not exported, only DUMP and BootReceiver exported, permissions match allowlist")
           PY
 
           echo "== Native ABIs and ZIP integrity =="

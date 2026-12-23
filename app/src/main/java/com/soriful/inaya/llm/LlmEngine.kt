@@ -3,11 +3,13 @@
 package com.soriful.inaya.llm
 
 import android.os.SystemClock
+import com.soriful.inaya.config.RemoteConfigManager
 import com.soriful.inaya.data.ChatMessage
 import com.soriful.inaya.data.LlmProvider
 import com.soriful.inaya.data.LlmReply
 import com.soriful.inaya.data.ReplyParser
 import com.soriful.inaya.data.SettingsRepository
+import com.soriful.inaya.debug.FailureTimeline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -32,10 +34,14 @@ private class HttpFailure(val code: Int, val detail: String) : Exception("HTTP $
  * Auto mode uses the last healthy provider first, then other configured providers,
  * and fails over on 429 / timeout / network / auth errors.
  */
-class LlmEngine(private val settings: SettingsRepository, private val client: OkHttpClient) {
+class LlmEngine(
+    private val settings: SettingsRepository,
+    private val client: OkHttpClient,
+    private val remoteConfig: RemoteConfigManager? = null
+) {
 
-    data class Candidate(val provider: LlmProvider, val model: String) {
-        val key: String get() = "${provider.id}:$model"
+    data class Candidate(val provider: LlmProvider, val model: String, val apiKey: String) {
+        val key: String get() = "${provider.id}:$model:${apiKey.take(6)}"
     }
 
     data class Attempt(val provider: String, val model: String, val ok: Boolean, val latencyMs: Long, val message: String)
@@ -50,30 +56,49 @@ class LlmEngine(private val settings: SettingsRepository, private val client: Ok
     init {
         val s = settings.value
         if (s.lastGoodProvider.isNotBlank() && s.lastGoodModel.isNotBlank()) {
-            lastGood.set(Candidate(LlmProvider.fromId(s.lastGoodProvider), s.lastGoodModel))
+            val p = LlmProvider.fromId(s.lastGoodProvider)
+            val key = settings.enabledKeys(p).firstOrNull().orEmpty()
+            if (key.isNotEmpty()) lastGood.set(Candidate(p, s.lastGoodModel, key))
         }
     }
 
     fun keyFor(provider: LlmProvider): String =
-        settings.getSecret(SettingsRepository.secretNameFor(provider)).trim()
+        settings.enabledKeys(provider).firstOrNull().orEmpty()
 
-    fun hasKey(provider: LlmProvider): Boolean = keyFor(provider).isNotEmpty()
+    fun hasKey(provider: LlmProvider): Boolean = settings.enabledKeys(provider).isNotEmpty()
 
     fun hasAnyKey(): Boolean = LlmProvider.entries.any { hasKey(it) }
 
-    /** Ordered list of provider/model candidates. Manual override goes first, then auto order. */
+    /** Ordered list of provider/model/key candidates. Manual override goes first, then auto order. */
     fun candidates(): List<Candidate> {
         val s = settings.value
         val ordered = ArrayList<Candidate>()
-        fun add(p: LlmProvider) {
-            if (keyFor(p).isEmpty()) return
-            val m = s.modelFor(p)
-            if (ordered.none { it.provider == p }) ordered.add(Candidate(p, m))
+        fun addProvider(p: LlmProvider) {
+            val keys = settings.enabledKeys(p)
+            if (keys.isEmpty()) return
+            // Active model first, then every other saved model for this provider.
+            val models = LinkedHashSet<String>()
+            models.add(s.modelFor(p))
+            settings.modelList(p).forEach { if (it.isNotBlank()) models.add(it.trim()) }
+            remoteConfig?.modelsFor(p).orEmpty().forEach { if (it.isNotBlank()) models.add(it.trim()) }
+            for (m in models) {
+                for (k in keys) {
+                    if (ordered.none { it.provider == p && it.apiKey == k && it.model == m }) {
+                        ordered.add(Candidate(p, m, k))
+                    }
+                }
+            }
         }
         if (s.manualRouting) {
-            add(LlmProvider.fromId(s.manualProvider))
+            addProvider(LlmProvider.fromId(s.manualProvider))
         } else {
-            lastGood.get()?.let { add(it.provider) }
+            lastGood.get()?.let { lg ->
+                if (settings.enabledKeys(lg.provider).contains(lg.apiKey)) {
+                    if (ordered.none { it.provider == lg.provider && it.apiKey == lg.apiKey && it.model == lg.model }) {
+                        ordered.add(lg)
+                    }
+                }
+            }
         }
         val now = SystemClock.elapsedRealtime()
         LlmProvider.entries
@@ -85,7 +110,7 @@ class LlmEngine(private val settings: SettingsRepository, private val client: Ok
                     { health[it.id]?.lastLatency ?: 0L }
                 )
             )
-            .forEach { add(it) }
+            .forEach { addProvider(it) }
         return ordered
     }
 
@@ -125,7 +150,9 @@ class LlmEngine(private val settings: SettingsRepository, private val client: Ok
                 val h = health.computeIfAbsent(c.key) { Health() }
                 h.failures += 1
                 h.cooldownUntil = SystemClock.elapsedRealtime() + 30_000L
-                attempts.add(Attempt(c.provider.label, c.model, false, latency, describe(e)))
+                val reason = describe(e)
+                FailureTimeline.recordApiFailure(c.provider.label, c.model, c.apiKey, reason, (e as? HttpFailure)?.code)
+                attempts.add(Attempt(c.provider.label, c.model, false, latency, reason))
             }
         }
         val message = if (picked != null) {
@@ -153,7 +180,7 @@ class LlmEngine(private val settings: SettingsRepository, private val client: Ok
             try {
                 val raw = withContext(Dispatchers.IO) { request(client, c, system, history, userText, maxTokens) }
                 val text = raw.trim()
-                if (text.isEmpty()) throw HttpFailure(502, "Empty response")
+                if (text.isEmpty() || text.equals("null", ignoreCase = true) || text.equals("undefined", ignoreCase = true)) throw HttpFailure(502, "Empty response")
                 val latency = SystemClock.elapsedRealtime() - start
                 val h = health.computeIfAbsent(c.key) { Health() }
                 h.failures = 0
@@ -181,7 +208,9 @@ class LlmEngine(private val settings: SettingsRepository, private val client: Ok
                     code != null && code in 400..499 -> 120_000L
                     else -> 20_000L
                 }
-                errors.add("${c.provider.label} (${c.model}): ${describe(e)}")
+                val reason = describe(e)
+                FailureTimeline.recordApiFailure(c.provider.label, c.model, c.apiKey, reason, code)
+                errors.add("${c.provider.label} (${c.model}): $reason")
             }
         }
         throw LlmException("Inaya could not reach any AI provider.\n" + errors.joinToString("\n"))
@@ -211,7 +240,7 @@ class LlmEngine(private val settings: SettingsRepository, private val client: Ok
         userText: String,
         maxTokens: Int
     ): String {
-        val key = keyFor(c.provider)
+        val key = c.apiKey
         val req = when (c.provider) {
             LlmProvider.GEMINI -> geminiRequest(c.model, key, system, history, userText, maxTokens)
             LlmProvider.OPENROUTER -> openAiRequest(
@@ -318,11 +347,11 @@ class LlmEngine(private val settings: SettingsRepository, private val client: Ok
         val sb = StringBuilder()
         if (parts != null) {
             for (i in 0 until parts.length()) {
-                val t = parts.optJSONObject(i)?.optString("text")
-                if (!t.isNullOrEmpty()) sb.append(t)
+                val t = parts.optJSONObject(i)?.optString("text")?.trim().orEmpty()
+                if (t.isNotEmpty() && !t.equals("null", ignoreCase = true) && !t.equals("undefined", ignoreCase = true)) sb.append(t)
             }
         }
-        return sb.toString()
+        return sb.toString().trim()
     }
 
     private fun parseOpenAi(raw: String): String {
@@ -332,7 +361,9 @@ class LlmEngine(private val settings: SettingsRepository, private val client: Ok
         val choices = root.optJSONArray("choices")
         if (choices == null || choices.length() == 0) throw HttpFailure(502, "No reply from provider")
         val msg = choices.getJSONObject(0).optJSONObject("message")
-        return msg?.optString("content") ?: ""
+        val content = msg?.optString("content").orEmpty().trim()
+        if (content.equals("null", ignoreCase = true) || content.equals("undefined", ignoreCase = true)) return ""
+        return content
     }
 
     private fun extractError(raw: String, fallback: String): String {
@@ -346,7 +377,7 @@ class LlmEngine(private val settings: SettingsRepository, private val client: Ok
                 o.has("error") && !o.isNull("error") -> o.optString("error")
                 o.has("detail") -> {
                     val d = o.opt("detail")
-                    if (d is JSONArray) d.optJSONObject(0)?.optString("msg").orEmpty() else d.toString()
+                    if (d is JSONArray) d.optJSONObject(0)?.optString("msg").orEmpty() else d?.toString().orEmpty()
                 }
                 else -> o.optString("message")
             }

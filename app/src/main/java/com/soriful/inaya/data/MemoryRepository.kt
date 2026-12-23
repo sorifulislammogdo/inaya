@@ -57,6 +57,11 @@ class MemoryRepository(private val dao: InayaDao) {
         dao.deleteMemoryFts(id)
     }
 
+    suspend fun setPinned(id: Long, pinned: Boolean) {
+        val existing = dao.memoryById(id) ?: return
+        dao.updateMemory(existing.copy(pinned = pinned, updatedAt = System.currentTimeMillis()))
+    }
+
     suspend fun clearAll() {
         dao.clearMemories()
         dao.clearMemoryFts()
@@ -85,18 +90,24 @@ class MemoryRepository(private val dao: InayaDao) {
 
     suspend fun searchHistory(query: String, limit: Int = 60): List<MemoryEntity> = emptyList()
 
-    /** Builds the MEMORY block injected into the LLM system prompt. */
+    /** Builds the MEMORY block injected into the LLM system prompt. Pinned facts come first. */
     suspend fun buildContext(query: String): String {
         val merged = LinkedHashMap<Long, MemoryEntity>()
-        search(query, 6).forEach { merged[it.id] = it }
+        dao.pinnedMemories(8).forEach { merged[it.id] = it }
+        search(query, 6).forEach { if (merged.size < 12) merged[it.id] = it }
         val core = ArrayList<MemoryEntity>()
+        core.addAll(dao.memoriesByCategory("language", 2))
         core.addAll(dao.memoriesByCategory("identity", 4))
-        core.addAll(dao.memoriesByCategory("explicit", 4))
         core.addAll(dao.memoriesByCategory("pref", 4))
+        core.addAll(dao.memoriesByCategory("routine", 3))
+        core.addAll(dao.memoriesByCategory("explicit", 4))
         core.addAll(dao.memoriesByCategory("date", 3))
         core.sortedByDescending { it.updatedAt }.forEach { if (merged.size < 12 && !merged.containsKey(it.id)) merged[it.id] = it }
         if (merged.isEmpty()) return ""
-        return merged.values.joinToString("\n") { "- [${it.category}] ${it.content}" }
+        return merged.values.joinToString("\n") {
+            val pin = if (it.pinned) " pinned" else ""
+            "- [$pin${it.category}] ${it.content}"
+        }
     }
 
     /** Recent conversation summaries, used as extra context. */
@@ -118,6 +129,7 @@ class MemoryRepository(private val dao: InayaDao) {
         val ageDays = ((now - m.updatedAt).coerceAtLeast(0L)) / 86_400_000.0
         s += 1.2 * exp(-ageDays / 21.0)
         if (m.category == "identity" || m.category == "explicit") s += 0.4
+        if (m.pinned) s += 1.5
         return s
     }
 
@@ -131,6 +143,28 @@ class MemoryRepository(private val dao: InayaDao) {
     )
 
     private val rules: List<Rule> = listOf(
+        // Structured memory: language, preferences and routines.
+        Rule(Regex("(?:\\bmy (?:preferred |primary )?language is|\\bi speak|\\bi talk in|\\bi prefer to (?:speak|talk|write) in)\\s+(Bangla|Bengali|English|Banglish|Hindi|Urdu|Arabic)\\b", RegexOption.IGNORE_CASE), "language") { m ->
+            "User prefers to speak in ${clean(m.groupValues[1])}"
+        },
+        Rule(Regex("আমার\\s+ভাষা\\s+([^\\n।]{2,30})"), "language") { m ->
+            "User prefers to speak in ${clean(m.groupValues[1])}"
+        },
+        Rule(Regex("আমি\\s+(বাংলায়|ইংরেজিতে|বাংলিশে|বাংলা|ইংরেজি|ইংলিশ)\\s*(?:কথা\\s*বলি|বলি|লিখি|কথা\\s*বলতে\\s*পছন্দ\\s*করি)?"), "language") { m ->
+            "User prefers to speak in ${clean(m.groupValues[1])}"
+        },
+        Rule(Regex("(?:\\bevery (?:day|morning|evening|night)\\b|\\bdaily\\b|\\busually\\b|\\bnormally\\b)[,]?\\s*i\\s+([^\\n]{3,120})", RegexOption.IGNORE_CASE), "routine") { m ->
+            "Routine: User ${sentence(m.groupValues[1])}"
+        },
+        Rule(Regex("\\bi\\s+(wake up|get up|go to bed|go to sleep|have breakfast|have lunch|have dinner|pray|exercise|walk)\\s+(?:at|around|by|early|late)\\b([^\\n]{0,60})", RegexOption.IGNORE_CASE), "routine") { m ->
+            "Routine: User ${m.groupValues[1].lowercase(Locale.ROOT)} ${clean(m.groupValues[2])}".trim()
+        },
+        Rule(Regex("(?:প্রতিদিন|সাধারণত|সবসময়)\\s+আমি\\s+([^।\\n]{3,100})"), "routine") { m ->
+            "Routine: User ${clean(m.groupValues[1])}"
+        },
+        Rule(Regex("\\bi prefer\\s+([^\\n]{2,80})", RegexOption.IGNORE_CASE), "pref") { m ->
+            "User prefers ${clean(m.groupValues[1])}"
+        },
         Rule(Regex("আমার\\s+নাম\\s+(?:হলো\\s+|হচ্ছে\\s+)?([^\\n,.;।!?]{2,40})"), "identity") { m ->
             "User's name is ${clean(m.groupValues[1])}".takeIf { validName(clean(m.groupValues[1])) }
         },
@@ -247,7 +281,8 @@ class MemoryRepository(private val dao: InayaDao) {
                     .put("category", m.category)
                     .put("source", m.source)
                     .put("createdAt", m.createdAt)
-                    .put("updatedAt", m.updatedAt))
+                    .put("updatedAt", m.updatedAt)
+                    .put("pinned", m.pinned))
             }
         })
         root.put("messages", JSONArray().apply {
@@ -285,7 +320,8 @@ class MemoryRepository(private val dao: InayaDao) {
                             category = category,
                             createdAt = o.optLong("createdAt", now),
                             updatedAt = o.optLong("updatedAt", now),
-                            source = "import"
+                            source = "import",
+                            pinned = o.optBoolean("pinned", false)
                         )
                     )
                     dao.upsertMemoryFts(MemoryFts(id, content.take(4000)))
@@ -319,7 +355,7 @@ class MemoryRepository(private val dao: InayaDao) {
     }
 
     companion object {
-        const val CATEGORIES = "identity,pref,date,fact,explicit,summary,note"
+        const val CATEGORIES = "identity,language,pref,routine,date,fact,explicit,summary,note"
 
         private val STOP_WORDS = setOf(
             "the", "and", "you", "your", "yours", "are", "was", "were", "have", "has", "had",

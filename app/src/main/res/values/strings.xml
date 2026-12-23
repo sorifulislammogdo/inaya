@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Inaya</string>
+    <string name="accessibility_service_description">Inaya uses this service only when you run an action command or a scheduled task: tap, scroll, back, text input, app launch, and reading visible screen text for screen awareness. A kill switch (Volume Down three times) stops all automation.</string>
 </resources>
